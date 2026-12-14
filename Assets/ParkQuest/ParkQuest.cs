@@ -1,0 +1,313 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+
+[DisallowMultipleComponent]
+public sealed partial class ParkQuest : MonoBehaviour
+{
+    [Header("队员 · 直接引用 Main 中的角色")]
+    public Transform player, le, mei;
+    public Camera view;
+    [Header("起点、装备店、彩棚和宝藏  (X, Z)")]
+    public Vector2 start=new(-26,13.55f), shop=new(-26,16.2f), trader=new(-27.8f,22.6f), treasure=new(17,-7.35f);
+    [Min(1)] public float speed=3.8f;
+    [Min(1)] public int price=5;
+    [Header("捉蟋蟀 · 一只一枚金币")]
+    [Min(1)] public float huntSeconds=30;
+    [Min(.2f)] public float lifetime=1;
+    [Range(1,12)] public int perSecond=3;
+    [Header("探测和修理")]
+    [Min(.5f)] public float signalRadius=6, faultRadius=2.4f, hitRadius=1.35f;
+    [Min(1)] public float repairSeconds=60;
+    [Min(1)] public int required=3;
+    [Header("地图与安慰 · 从拿到装备起计时（秒）")]
+    [Min(1)] public float mapEvery=180, firstComfort=300, secondComfort=600;
+    [Min(.5f)] public float mapTolerance=3.5f;
+    [Header("任务输入")]
+    public bool useCamera=true;
+    [Min(0)] public int cameraIndex;
+    public bool readAloud=true;
+    [Header("小乐 · 地图录音（可留空）")]
+    public AudioClip 邀请定位,思考,答对,答错;
+    [Header("小乐 · 正确方向（上北下南）")]
+    public AudioClip 前方,右前方,右方,右后方,后方,左后方,左方,左前方;
+
+    void StopMapAudio()
+    {
+        if(speaking!=null)StopCoroutine(speaking);
+        if(voice)voice.Stop();
+    }
+    float MapAudio(params AudioClip[] clips)
+    {
+        StopMapAudio();
+        float t=0;
+        if(readAloud)
+        {
+            foreach(var c in clips)if(c)t+=c.length+.22f;
+            speaking=StartCoroutine(ReadMap(clips));
+        }
+        return t;
+    }
+    IEnumerator ReadMap(AudioClip[] clips)
+    {
+        foreach(var c in clips)
+        {
+            if(!c)continue;
+            voice.clip=c;voice.Play();
+            yield return new WaitForSeconds(c.length+.22f);
+        }
+    }
+    enum Mode { Talk, Walk, Hunt, Fix, Map, Reveal, Win }
+    Mode mode;
+    bool equipped,broken,repaired,lit,heavy,askedLe,askedMei,met,offer,started;
+    int coins,comforts,rounds;
+    float elapsed,sinceGear,nextMap,beep,toastUntil,untilChoice;
+    string toast,who,speech;
+    readonly string[] responses=new string[3];
+    readonly Action[] choices=new Action[3];
+    readonly ParkHands hands=new();
+    AudioSource voice,fx;
+    AudioClip ping,ding;
+    Coroutine speaking;
+    static readonly string[] compass={"前方","右前方","右方","右后方","后方","左后方","左方","左前方"};
+    string Clock => $"{(int)elapsed/60:00}:{(int)elapsed%60:00}";
+    bool Playing => mode==Mode.Hunt || mode==Mode.Fix || mode==Mode.Map;
+    Vector2 Pos => new(player.position.x,player.position.z);
+    float Distance => Vector2.Distance(Pos,treasure);
+    bool Near(Vector2 p) => Vector2.Distance(Pos,p)<3.35f;
+    Vector2 Goal => !equipped ? (offer && coins<price ? trader:shop) : treasure;
+    string GoalName => !equipped ? (offer && coins<price ? "彩棚商人":"装备店") : "藏宝点";
+    string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
+        : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
+        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路向右后方寻找宝藏";
+
+    void Start()
+    {
+        voice=gameObject.AddComponent<AudioSource>();
+        fx=gameObject.AddComponent<AudioSource>();
+        ping=Chime(780,false); ding=Chime(880,true);
+        PrepareWorld();
+        PrepareArt();
+        Intro();
+    }
+
+    void Intro()=>Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
+        "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
+
+    void Help()=>Say("探险手册","方向键或 WASD 移动，靠近商店按 E。按 1 找小乐，按 2 找小美。任务中用掌心瞄准，握拳或捏合抓取，张开手放下。也可以用鼠标拖动。","知道了",started?Walk:Intro);
+
+    void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
+    {
+        if(Playing) { hands.Dispose(); StopMapAudio(); }
+        mode=Mode.Talk;
+        who=name;speech=line;
+        responses[0]=a; responses[1]=b; responses[2]=c;
+        choices[0]=first;choices[1]=second;choices[2]=third;
+        untilChoice=Time.unscaledTime+.18f;
+        Speak(clip);
+    }
+
+    void Walk()
+    {
+        if(Playing) { hands.Dispose(); StopMapAudio(); }
+        mode=Mode.Walk;
+        toastUntil=0;
+        Speak(null);
+    }
+
+    void Note(string t,string clip=null)
+    {
+        toast=t;toastUntil=Time.time+3.2f;
+        if(clip!=null) Speak(clip);
+    }
+
+    void Shop()
+    {
+        if(equipped){Say("装备店","地图和探测器都在背包里。祝你们寻宝顺利！","谢谢",Walk);return;}
+        if(met){Quote();return;}
+        Say("装备店","你好呀！这里有专门给探险小队准备的装备。","有什么用？",()=>
+            Say("装备店","地图能告诉你宝藏在哪儿。带上探测器，离宝藏越近，声音就越急。","要多少钱？",Quote,"等会儿再来",Walk),"先看看",Walk,"shop");
+    }
+
+    void Quote()
+    {
+        met=true;
+        bool enough=coins>=price;
+        Say("装备店",$"一套地图和探测器要 {price} 枚金币。你们现在有 {coins} 枚。",enough?"买一套":"钱不够怎么办？",()=>
+        {
+            if(coins<price)
+            {
+                offer=true;
+                Say("装备店","前面彩棚下的商人正着急呢。帮他做点事，也许就能赚到金币。","去问问他",Walk,null,null,"money");
+                return;
+            }
+            coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
+            Say("装备店","地图和探测器收好啦！按 M 看地图，沿小路走过喷泉，留心探测器的声音。","开始探险",Walk,null,null,"gear");
+        },"等会儿再来",Walk);
+    }
+
+    void Trader()
+    {
+        Say("彩棚商人","哎呀，草地里的珍贵蟋蟀跳得太快了！我急着找它们呢。","我能帮你吗？",()=>
+        {
+            offer=true;
+            Say("彩棚商人","你们每捉到一只蟋蟀，放进右下角的口袋，我就给你们一枚金币！\n（这样就能赚到装备钱啦！）","我要玩",()=>Begin(Mode.Hunt),"下次再来",Walk,"bug");
+        },"先等等",Walk,"bug");
+    }
+
+    void Friend(bool isLe)
+    {
+        string name=isLe?"小乐":"小美";
+        if(broken && isLe)
+        {
+            Say(name,$"探测器坏了，我可以修理！帮我把形状和大小都对的螺丝放进孔里，装好 {required} 颗就行。","一起修",()=>Begin(Mode.Fix),"等一等",Walk,"repair");
+            return;
+        }
+        if(lit && heavy)
+        {
+            if(isLe?askedLe:askedMei) {Say(name,"我已经准备好啦！再叫上另一位伙伴吧。","好",Walk);return;}
+            Say(name,"我在这里！需要我做什么？","一起搬石头",()=>
+            {
+                if(isLe) askedLe=true; else askedMei=true;
+                if(askedLe && askedMei && repaired && Distance<=hitRadius) StartCoroutine(Reveal());
+                else Say(name,"好，我来帮你！我们再请另一位伙伴来吧。","好呀",Walk);
+            },"等一下",Walk);
+            return;
+        }
+        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?$"宝藏在我们的{compass[Direction]}。看看地图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问店主吧。","一起走",Walk);
+    }
+
+    void Comfort()
+    {
+        comforts++; rounds=0;
+        ConsoleMei();
+    }
+    static readonly string[] kind={"我会陪着你","别着急，慢慢来","我们一起想办法","你已经很努力了"};
+    void ConsoleMei()
+    {
+        string[] lines={"怎么一直找不到路呀？我好着急……","可是，我怕大家走得太远了。","要是我们又走错了呢？","我刚才都快哭了。"};
+        if(rounds>=4){ Say("小美","谢谢你一直陪着我。我好多啦，我们一起出发吧！","牵手出发",Walk,null,null,"thanks");return; }
+        Say("小美  /  陪伴 "+rounds+" / 4",lines[rounds],kind[rounds],Kind,"快点走吧",()=>{Note("先听听小美的感受，再试着安慰她。");},rounds==0?"cry":null);
+    }
+    void Kind(){ rounds++;ConsoleMei(); }
+
+    int Direction => (Mathf.RoundToInt(Mathf.Atan2(treasure.x-Pos.x,treasure.y-Pos.y)*Mathf.Rad2Deg/45)+8)%8;
+
+    void Sense()
+    {
+        float d=Distance;
+        if(!equipped || broken) return;
+        if(!repaired && d<=faultRadius)
+        {
+            broken=true;lit=false;
+            Say("我的心声","呀，探测器怎么不亮了？是不是坏了？","想想办法",Walk,null,null,"break");
+            return;
+        }
+        if(repaired && d<=hitRadius)
+        {
+            if(!lit){ fx.PlayOneShot(ding);lit=true; }
+            return;
+        }
+        lit=false;
+        if(d<signalRadius && Time.time>=beep)
+        {
+            fx.PlayOneShot(ping,.6f);
+            beep=Time.time+Mathf.Lerp(.15f,1.2f,Mathf.InverseLerp(hitRadius,signalRadius,d));
+        }
+    }
+
+    void Interact()
+    {
+        if(lit)
+        {
+            heavy=true;
+            Say("我的心声","呀，石头好重！我一个人搬不动。得请小美和小乐一起来。","叫上伙伴",Walk,null,null,"heavy");
+        }
+        else if(Near(shop)) Shop();
+        else if(Near(trader)) Trader();
+        else Note(Mission);
+    }
+
+    void Update()
+    {
+        if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
+        PumpVoice();
+        if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
+        var phrase=pending;pending=null;
+        if(started && mode!=Mode.Win && mode!=Mode.Reveal)
+        {
+            elapsed+=Time.deltaTime;
+            if(equipped) sinceGear+=Time.deltaTime;
+        }
+        if(mode==Mode.Talk)
+        {
+            if(Time.unscaledTime<untilChoice) return;
+            if(Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.Space)||Input.GetKeyDown(KeyCode.Alpha1)) choices[0]?.Invoke();
+            else if(Input.GetKeyDown(KeyCode.Alpha2)||Input.GetKeyDown(KeyCode.Escape)) choices[1]?.Invoke();
+            else if(phrase!=null) Respond(phrase);
+            return;
+        }
+        if(Playing){ PlayFrame();return; }
+        if(mode!=Mode.Walk) return;
+        if(equipped)
+        {
+            if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}
+            if(sinceGear>=nextMap)
+            {
+                nextMap=sinceGear+mapEvery;
+                if(Distance>signalRadius){Begin(Mode.Map);return;}
+            }
+        }
+        if(Input.GetKeyDown(KeyCode.Alpha1)||phrase=="小乐"){Friend(true);return;}
+        if(Input.GetKeyDown(KeyCode.Alpha2)||phrase=="小美"){Friend(false);return;}
+        if(Input.GetKeyDown(KeyCode.M) && equipped){Begin(Mode.Map);return;}
+        if(Input.GetKeyDown(KeyCode.E)||phrase=="你好"||phrase=="搬石头"){Interact();return;}
+        if(phrase=="我要玩" && Near(trader)){Begin(Mode.Hunt);return;}
+        if(phrase=="一起修" && broken){Friend(true);return;}
+        if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
+        MoveTeam();
+        Sense();
+    }
+
+    void Speak(params string[] keys)
+    {
+        if(speaking!=null) StopCoroutine(speaking);
+        voice.Stop();
+        if(!listening && readAloud && keys!=null && keys.Length>0 && keys[0]!=null) speaking=StartCoroutine(Read(keys));
+    }
+    IEnumerator Read(string[] keys)
+    {
+        foreach(var key in keys)
+        {
+            voice.clip=Resources.Load<AudioClip>("Park/Voice/"+key);
+            if(!voice.clip)continue;
+            voice.Play();
+            yield return new WaitForSeconds(voice.clip.length+.16f);
+        }
+    }
+
+    static AudioClip Chime(float f,bool chord)
+    {
+        int n=chord?22050:4800;
+        var clip=AudioClip.Create("Beacon",n,1,22050,false);
+        var samples=new float[n];
+        for(int i=0;i<n;i++)
+        {
+            float t=i/22050f;
+            float x=t*2*Mathf.PI*f;
+            samples[i]=(.3f*Mathf.Sin(x)+(chord?.18f*Mathf.Sin(1.5f*x):0))*Mathf.Exp(-6f*i/n)*Mathf.Min(1,t*120);
+        }
+        clip.SetData(samples,0);return clip;
+    }
+
+    void OnDestroy()
+    {
+        hands.Dispose();
+        StopVoice();
+        if(ping)Destroy(ping);
+        if(ding)Destroy(ding);
+        ReleaseArt();
+    }
+}
