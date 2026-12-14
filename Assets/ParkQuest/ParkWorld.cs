@@ -1,3 +1,4 @@
+using Unity.Cinemachine;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -62,14 +63,13 @@ public sealed partial class ParkQuest
         mei.position=player.position+new Vector3(-1.18f,0,-.58f);
         party=new[]{new Actor(player),new Actor(le),new Actor(mei)};
         foreach(var a in party) a.root.rotation=Quaternion.Euler(0,180,0);
-        view.orthographic=false;
-        view.fieldOfView=43;
-        view.nearClipPlane=.08f;
-        view.farClipPlane=95;
+        cameraTarget.SetPositionAndRotation(player.position+Vector3.up*cameraTargetHeight,Quaternion.identity);
+        PrepareFirstPerson();
         view.clearFlags=CameraClearFlags.SolidColor;
         view.backgroundColor=new Color32(148,190,132,255);
         foreach(var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
         {
+            if(r.transform.IsChildOf(player))continue;
             var b=r.bounds;
             if(b.max.y<.55f || b.min.y>5) continue;
             string n=r.name;
@@ -83,7 +83,6 @@ public sealed partial class ParkQuest
         }
         stone=Prop("Stone");chest=Prop("Chest");
         chest.gameObject.SetActive(false);
-        FollowView();
     }
 
     Transform Prop(string id)
@@ -114,12 +113,179 @@ public sealed partial class ParkQuest
         return true;
     }
 
+    [Header("Cinemachine · 跟随与停步转身")]
+    public Transform cameraTarget;
+    [Min(0)] public float cameraTargetHeight=.78f;
+    [Tooltip("关闭时镜头只跟着小队平移，朝向固定。开启后镜头转到主角背后。")]
+    public bool followBehind=false;
+    [Tooltip("只在 Follow Behind 开启时控制镜头转速。")]
+    [Min(1)] public float cameraTurnSpeed=360f;
+    [Min(1)] public float idleTurnSpeed=540f;
+    [Min(0)] public float idleTurnDelay=.15f;
+    [Tooltip("按下方向键时，以当时的镜头朝向为前方。关掉后使用原来的地图方向。")]
+    public bool cameraRelativeMovement=true;
+
+    [Header("第一人称 · C 键切换")]
+    [Tooltip("探索时按 C 切换。鼠标环视，A/D 转向，Tab 切换鼠标操作。")]
+    public bool firstPerson;
+    [Range(.3f,2f)] public float eyeHeight=.68f;
+    [Range(40,90)] public float firstPersonFov=65f;
+    [Range(.1f,8)] public float lookSensitivity=2.5f;
+    [Range(30,240)] public float keyboardTurnSpeed=105f;
+    [Tooltip("第一人称走路时镜头上下起伏的幅度（米）。设为 0 同时关闭左右摆动。")]
+    [Range(0,.06f)] public float headBob=.026f;
+    [Tooltip("第一人称走动时增加的视野角度。设为 0 固定视野。")]
+    [Range(0,6)] public float walkFovBoost=2.5f;
+
+    ParkFirstPerson eyes;
+    readonly List<Renderer> hiddenBody=new();
+    float eyeYaw,eyePitch,walkBlend;
+    bool cursorFree,lookCaptured,skipLookDelta;
+    bool InFirstPerson => eyes && eyes.enabled;
+    float ViewYaw => InFirstPerson ? eyeYaw : cameraTarget.eulerAngles.y;
+
+    void PrepareFirstPerson()
+    {
+        foreach(var cam in FindObjectsByType<CinemachineCamera>(FindObjectsSortMode.None))
+        {
+            if(cam.Follow!=cameraTarget)continue;
+            if(!cam.TryGetComponent(out eyes))eyes=cam.gameObject.AddComponent<ParkFirstPerson>();
+            eyes.enabled=false;
+            return;
+        }
+        Debug.LogWarning("未找到绑定 Camera Target 的 Cinemachine Camera，第一人称不可用。",this);
+    }
+
+    void TogglePerspective()
+    {
+        if(mode!=Mode.Walk || !eyes)return;
+        firstPerson=!firstPerson;
+        SetEyeView(firstPerson);
+        if(firstPerson)Note("鼠标环视，A/D 转向，Tab 切换鼠标");
+    }
+
+    void SetEyeView(bool active)
+    {
+        if(!eyes || eyes.enabled==active)return;
+        inputHeld=false;
+        idleTime=0;
+        walkBlend=0;
+        cursorFree=false;
+        eyes.enabled=active;
+        if(active)
+        {
+            // An idle player can be facing the lens. Start looking into the park.
+            eyeYaw=walking[0] ? player.eulerAngles.y : cameraTarget.eulerAngles.y;
+            eyePitch=6f;
+            foreach(var r in player.GetComponentsInChildren<Renderer>(true))
+            {
+                if(r.forceRenderingOff)continue;
+                hiddenBody.Add(r);
+                r.forceRenderingOff=true;
+            }
+            foreach(var r in tall)if(r)r.forceRenderingOff=false;
+            UpdateEyes();
+        }
+        else
+        {
+            foreach(var r in hiddenBody)if(r)r.forceRenderingOff=false;
+            hiddenBody.Clear();
+            cameraTarget.rotation=followBehind ? Quaternion.Euler(0,eyeYaw,0) : Quaternion.identity;
+        }
+    }
+
+    void CaptureLook(bool capture)
+    {
+        if(lookCaptured==capture || !Application.isPlaying)return;
+        lookCaptured=capture;
+        Cursor.lockState=capture ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible=!capture;
+        skipLookDelta=true;
+    }
+
+    void OnApplicationFocus(bool focused)
+    {
+        if(focused || !lookCaptured)return;
+        cursorFree=true;
+        CaptureLook(false);
+    }
+
+    void LookAround(float turn,float dt)
+    {
+        // Escape can release the pointer directly inside the Unity editor.
+        if(lookCaptured && Cursor.lockState!=CursorLockMode.Locked)cursorFree=true;
+        if(Input.GetKeyDown(KeyCode.Tab))cursorFree=!cursorFree;
+        if(Input.GetKeyDown(KeyCode.Escape))cursorFree=true;
+        if(Input.GetMouseButtonDown(1))cursorFree=false;
+        CaptureLook(!cursorFree && Application.isFocused);
+        var mouse=lookCaptured && !skipLookDelta
+            ? new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y")) : Vector2.zero;
+        skipLookDelta=false;
+        TurnEyes(turn,mouse,dt);
+    }
+
+    void TurnEyes(float turn,Vector2 mouse,float dt)
+    {
+        // Mouse axes already represent displacement during this frame.
+        eyeYaw=Mathf.Repeat(eyeYaw+turn*keyboardTurnSpeed*dt+mouse.x*lookSensitivity,360f);
+        eyePitch=Mathf.Clamp(eyePitch-mouse.y*lookSensitivity,-65f,75f);
+    }
+
+    void UpdateWalkBlend(float distance,float dt)
+    {
+        // Distance actually covered controls the gait, even when sliding along a wall.
+        float pace=dt>0 ? Mathf.Clamp01(distance/(speed*dt)) : 0;
+        walkBlend=Mathf.MoveTowards(walkBlend,pace,dt*(pace>walkBlend?7f:5f));
+    }
+
+    void UpdateEyes()
+    {
+        player.rotation=Quaternion.Euler(0,eyeYaw,0);
+        float weight=Mathf.SmoothStep(0,1,walkBlend);
+        float lift=-Mathf.Cos(stride)*headBob*weight;
+        float sway=Mathf.Sin(stride*.5f)*headBob*.65f*weight;
+        eyes.eye=player.position+Vector3.up*(eyeHeight+lift)+player.right*sway;
+        eyes.look=Quaternion.Euler(eyePitch,eyeYaw,0);
+        eyes.fieldOfView=firstPersonFov+walkFovBoost*weight;
+    }
+
+    Quaternion inputBasis;
+    bool inputHeld;
+    float idleTime;
+    readonly bool[] walking=new bool[3];
+
     void MoveTeam()
     {
-        Vector2 axis=new((Input.GetKey(KeyCode.D)||Input.GetKey(KeyCode.RightArrow)?1:0)-(Input.GetKey(KeyCode.A)||Input.GetKey(KeyCode.LeftArrow)?1:0),
-            (Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1:0)-(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1:0));
+        float dt=Mathf.Min(Time.deltaTime,.08f);
+        int ad=(Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0);
+        int arrows=(Input.GetKey(KeyCode.RightArrow)?1:0)-(Input.GetKey(KeyCode.LeftArrow)?1:0);
+        int forward=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1:0)
+            -(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1:0);
+        int side=Mathf.Clamp(ad+arrows,-1,1);
+        if(InFirstPerson)
+        {
+            bool strafe=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
+            LookAround(strafe?arrows:side,dt);
+            side=strafe?ad:0;
+        }
+        MoveInDirection(new Vector2(side,forward),dt);
+    }
+
+    // Keep the input basis stable through a continuous key press. Recomputing it
+    // as the camera turns would send a held left/right key around in circles.
+    void MoveInDirection(Vector2 axis,float dt)
+    {
+        if(InFirstPerson)inputBasis=Quaternion.Euler(0,eyeYaw,0);
+        else if(!followBehind)
+        {
+            cameraTarget.rotation=Quaternion.identity;
+            inputBasis=Quaternion.identity;
+        }
+        else if(!inputHeld)inputBasis=cameraRelativeMovement ? cameraTarget.rotation : Quaternion.identity;
+        inputHeld=axis.sqrMagnitude>0;
+        var travel=inputBasis*new Vector3(axis.x,0,axis.y).normalized;
         var p=Pos;
-        var step=axis.normalized*(speed*Mathf.Min(Time.deltaTime,.08f));
+        var step=new Vector2(travel.x,travel.z)*(speed*dt);
         Vector2 want=p+step;
         if(!equipped)
         {
@@ -136,43 +302,88 @@ public sealed partial class ParkQuest
         player.position=World(p);
         movement=player.position-old;
         stride+=movement.magnitude*4.8f;
-        for(int i=0;i<3;i++)
+        if(InFirstPerson)UpdateWalkBlend(movement.magnitude,dt);
+        walking[0]=movement.sqrMagnitude>1e-10f;
+        if(walking[0])
+        {
+            idleTime=0;
+            var heading=Quaternion.LookRotation(movement);
+            if(!InFirstPerson && followBehind)
+            {
+                cameraTarget.rotation=Quaternion.RotateTowards(cameraTarget.rotation,heading,cameraTurnSpeed*dt);
+                player.rotation=cameraTarget.rotation;
+            }
+            else if(!InFirstPerson)player.rotation=Quaternion.RotateTowards(player.rotation,heading,idleTurnSpeed*dt);
+        }
+
+        for(int i=1;i<3;i++)
         {
             var a=party[i].root;
-            Vector3 delta=movement;
-            if(i!=0)
-            {
-                var goal=player.position+new Vector3(i==1?1.16f:-1.16f,0,-.54f);
-                goal.x=Mathf.Clamp(goal.x,-31.8f,19.5f);
-                goal.z=Mathf.Max(-9.65f,goal.z);
-                var next=Vector3.MoveTowards(a.position,goal,speed*1.23f*Time.deltaTime);
-                delta=next-a.position;
-                a.position=next;
-            }
-            var facing=delta.sqrMagnitude>.000001f?delta:Vector3.back;
-            a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(facing),Time.deltaTime*650);
+            Vector3 offset=cameraTarget.rotation*new Vector3(i==1?1.16f:-1.16f,0,-.54f);
+            var goal=player.position+offset;
+            goal.x=Mathf.Clamp(goal.x,-31.8f,19.5f);
+            goal.z=Mathf.Clamp(goal.z,-9.65f,32f);
+            var next=Vector3.MoveTowards(a.position,goal,speed*1.75f*dt);
+            var delta=next-a.position;
+            a.position=next;
+            walking[i]=delta.sqrMagnitude>1e-10f;
+            if(walking[i])
+                a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(delta),idleTurnSpeed*dt);
         }
     }
 
     void LateUpdate()
     {
         if(party==null)return;
+        bool finale=mode==Mode.Reveal || mode==Mode.Win;
+        SetEyeView(firstPerson && !finale);
+        CaptureLook(InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
+        if(mode!=Mode.Walk)walkBlend=0;
+        if(InFirstPerson)UpdateEyes();
+        if(mode!=Mode.Walk)
+        {
+            inputHeld=false;
+            System.Array.Clear(walking,0,walking.Length);
+        }
+        if(!walking[0])idleTime+=Time.deltaTime;
+        // The anchor is independent of all three character transforms, so idle
+        // turns never spin the follow camera back around the squad.
+        cameraTarget.position=finale ? World(treasure,.85f) : player.position+Vector3.up*cameraTargetHeight;
+        if(finale)cameraTarget.rotation=Quaternion.identity;
         for(int i=0;i<party.Length;i++)
         {
-            bool walk=mode==Mode.Walk && movement.sqrMagnitude>.000001f;
-            party[i].Pose(walk?Mathf.Sin(stride+i*.65f):0,mode==Mode.Talk && i==2 && who.StartsWith("小美  /"),mode==Mode.Reveal || mode==Mode.Win);
+            bool walk=mode==Mode.Walk && walking[i];
+            party[i].Pose(walk?Mathf.Sin(stride+i*.65f):0,mode==Mode.Talk && i==2 && who.StartsWith("小美  /"),finale);
         }
-        FollowView();
     }
 
-    void FollowView()
+    void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
+    void OnDisable()
     {
-        var target=player.position+Vector3.up*.78f;
-        bool finale=mode==Mode.Reveal || mode==Mode.Win;
-        if(finale)target=World(treasure,.85f);
-        view.transform.SetPositionAndRotation(target+new Vector3(0,4,-6.1f),Quaternion.Euler(33,0,0));
+        CaptureLook(false);
+        CinemachineCore.CameraUpdatedEvent.RemoveListener(AfterCameraUpdate);
+        SetEyeView(false);
+        foreach(var r in tall)if(r)r.forceRenderingOff=false;
+    }
+
+    void AfterCameraUpdate(CinemachineBrain brain)
+    {
+        if(party==null || brain.OutputCamera!=view || InFirstPerson)return;
+        if(!walking[0] && idleTime>=idleTurnDelay)
+        {
+            for(int i=0;i<party.Length;i++)
+            {
+                if(walking[i])continue;
+                var a=party[i].root;
+                var toView=view.transform.position-a.position;
+                toView.y=0;
+                if(toView.sqrMagnitude>.0001f)
+                    a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(toView),idleTurnSpeed*Time.deltaTime);
+            }
+        }
         foreach(var r in tall)
         {
+            if(!r)continue;
             bool hidden=false;
             foreach(var a in party)
             {

@@ -6,10 +6,7 @@ public sealed partial class ParkQuest
     struct Bug {public Vector2 at;public float born;}
     readonly List<Bug> bugs=new();
     readonly int[] tray=new int[16];
-    static readonly Rect pocket=new(1004,475,222,174), atlasRect=new(310,104,660,562);
-    static readonly Vector2 hole=new(640,601);
-    static Rect Cell(int i)=>new(391+(i%4)*126,112+(i/4)*102,118,94);
-    static Vector2 MapPoint(Vector2 p)=>new(atlasRect.x+(p.x+33.25f)/54*atlasRect.width,
+    Vector2 MapPoint(Vector2 p)=>new(atlasRect.x+(p.x+33.25f)/54*atlasRect.width,
         atlasRect.y+(34.25f-p.y)/46*atlasRect.height);
     int score,target,held=-1;
     float timeLeft,spawn,ready,answerTime;
@@ -40,16 +37,20 @@ public sealed partial class ParkQuest
     }
     void Hatch()
     {
+        var area=UI.Area("spawn");
+        var exclude=pocket;
+        float padding=UI.Area("sample").width*.68f;
+        exclude.xMin-=padding;exclude.xMax+=padding;exclude.yMin-=padding;exclude.yMax+=padding;
         for(int i=0;i<perSecond;i++)
         {
             Vector2 p=default;
             for(int attempt=0;attempt<24;attempt++)
             {
-                p=new Vector2(Random.Range(85,1195),Random.Range(177,612));
-                if(p.x>930 && p.y>416)continue;
-                if(!bugs.Exists(b=>(b.at-p).sqrMagnitude<11664)) break;
+                p=new Vector2(Random.Range(area.xMin,area.xMax),Random.Range(area.yMin,area.yMax));
+                if(exclude.Contains(p))continue;
+                if(!bugs.Exists(b=>(b.at-p).sqrMagnitude<4*padding*padding*.54f)) break;
             }
-            if(p.x<=930 || p.y<=416)bugs.Add(new Bug{at=p,born=Time.time});
+            if(!exclude.Contains(p))bugs.Add(new Bug{at=p,born=Time.time});
         }
     }
     void PlayFrame()
@@ -68,7 +69,7 @@ public sealed partial class ParkQuest
         bool mouse=Input.GetMouseButton(0);
         bool hand=hands.visible && !mouse && (held<0 || handDrag);
         if(handDrag && !hands.visible){held=-1;handDrag=false;lastGrip=false;}
-        pointer=hand?new Vector2(Mathf.Clamp01(hands.cursor.x)*1280,Mathf.Clamp01(hands.cursor.y)*720):Mouse;
+        pointer=hand?new Vector2(Mathf.Clamp01(hands.cursor.x)*UI.stage.rect.width,Mathf.Clamp01(hands.cursor.y)*UI.stage.rect.height):Mouse;
         bool grip=hand?hands.closed:mouse;
         if(Time.time<ready){lastGrip=grip;return;}
         if(mode!=Mode.Map)
@@ -91,17 +92,18 @@ public sealed partial class ParkQuest
         if(mode==Mode.Hunt)
         {
             for(int i=bugs.Count-1;i>=0;i--)
-                if(Vector2.Distance(p,bugs[i].at)<62)
+                if(Vector2.Distance(p,bugs[i].at)<UI.Area("hopper").width*.51f)
                 {held=0;bugs.RemoveAt(i);break;}
         }
         else if(mode==Mode.Fix)
         {
-            for(int i=0;i<16;i++)if(Cell(i).Contains(p)){held=i;break;}
+            for(int i=0;i<16;i++)if(UI.Contains(cells[i],p)){held=i;break;}
         }
         else if(mode==Mode.Map && atlasRect.Contains(p))
         {
             answer=p;
-            correct=Vector2.Distance(MapPoint(Pos),p)<=mapTolerance*atlasRect.width/54;
+            var delta=MapPoint(Pos)-p;
+            correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
             review=true;
             AudioClip[] directions={前方,右前方,右方,右后方,后方,左后方,左方,左前方};
             float duration=correct?MapAudio(思考,答对,directions[Direction]):MapAudio(思考,答错);
@@ -112,11 +114,11 @@ public sealed partial class ParkQuest
     void Release(Vector2 p)
     {
         int item=held;held=-1;
-        if(mode==Mode.Hunt && pocket.Contains(p))
+        if(mode==Mode.Hunt && UI.Contains("pocket",p))
         {
             score++;fx.PlayOneShot(ping);
         }
-        if(mode==Mode.Fix && Vector2.Distance(p,hole)<78)
+        if(mode==Mode.Fix && (UI.Contains("hole",p) || Vector2.Distance(p,hole)<UI.Area("hole").height*.72f))
         {
             if(tray[item]!=target){Note("再看一看形状和大小。");return;}
             score++;fx.PlayOneShot(ping);

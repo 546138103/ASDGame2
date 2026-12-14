@@ -81,7 +81,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     string GoalName => !equipped ? (offer && coins<price ? "彩棚商人":"装备店") : "藏宝点";
     string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
         : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
-        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路向右后方寻找宝藏";
+        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路跟着方向提示寻找宝藏";
 
     void Start()
     {
@@ -96,7 +96,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Intro()=>Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
         "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
 
-    void Help()=>Say("探险手册","方向键或 WASD 移动，靠近商店按 E。按 1 找小乐，按 2 找小美。任务中用掌心瞄准，握拳或捏合抓取，张开手放下。也可以用鼠标拖动。","知道了",started?Walk:Intro);
+    void Help()=>Say("探险手册","C 切换视角。第一人称用鼠标环视，W/S 前后走，A/D 转向，Shift+A/D 侧移，Tab 切换鼠标。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
@@ -176,7 +176,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             },"等一下",Walk);
             return;
         }
-        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?$"宝藏在我们的{compass[Direction]}。看看地图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问店主吧。","一起走",Walk);
+        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?$"宝藏在我们的{compass[ViewDirection(treasure)]}。看看地图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问店主吧。","一起走",Walk);
     }
 
     void Comfort()
@@ -192,6 +192,15 @@ public sealed partial class ParkQuest : MonoBehaviour
         Say("小美  /  陪伴 "+rounds+" / 4",lines[rounds],kind[rounds],Kind,"快点走吧",()=>{Note("先听听小美的感受，再试着安慰她。");},rounds==0?"cry":null);
     }
     void Kind(){ rounds++;ConsoleMei(); }
+
+    // Gameplay cues use the current camera heading. The map and its recorded
+    // compass clips keep their original north-up coordinate system.
+    int ViewDirection(Vector2 destination)
+    {
+        Vector2 diff=destination-Pos;
+        float yaw=Mathf.Atan2(diff.x,diff.y)*Mathf.Rad2Deg;
+        return (Mathf.RoundToInt(Mathf.DeltaAngle(ViewYaw,yaw)/45f)+8)%8;
+    }
 
     int Direction => (Mathf.RoundToInt(Mathf.Atan2(treasure.x-Pos.x,treasure.y-Pos.y)*Mathf.Rad2Deg/45)+8)%8;
 
@@ -251,6 +260,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
+        if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
         if(equipped)
         {
             if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}

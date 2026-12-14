@@ -30,9 +30,7 @@ static class ParkSetup
             actors[i].SetPositionAndRotation(new Vector3(q.start.x+(i==0?0:i==1?1.16f:-1.16f),.04f,q.start.y-(i==0?0:.54f)),Quaternion.Euler(0,180,0));
             PrefabUtility.RecordPrefabInstancePropertyModifications(actors[i]);
         }
-        Undo.RecordObjects(new Object[]{q.view.transform,q.view},"Frame park");
-        q.view.transform.SetPositionAndRotation(q.player.position+new Vector3(0,4.78f,-6.1f),Quaternion.Euler(33,0,0));
-        q.view.fieldOfView=43;q.view.orthographic=false;
+        ParkCameraSetup.Configure(q);
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
         var list=new List<EditorBuildSettingsScene>{new(scene.path,true)};
