@@ -67,6 +67,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     string toast,who,speech;
     readonly string[] responses=new string[3];
     readonly Action[] choices=new Action[3];
+    Action refreshCoinDialog;
     readonly ParkHands hands=new();
     AudioSource voice,fx;
     AudioClip ping,ding;
@@ -102,6 +103,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     {
         if(Playing) { hands.Dispose(); StopMapAudio(); }
         mode=Mode.Talk;
+        refreshCoinDialog=null;
         who=name;speech=line;
         responses[0]=a; responses[1]=b; responses[2]=c;
         choices[0]=first;choices[1]=second;choices[2]=third;
@@ -134,8 +136,9 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Quote()
     {
         met=true;
-        bool enough=coins>=price;
-        Say("装备店",$"一套地图和探测器要 {price} 枚金币。你们现在有 {coins} 枚。",enough?"买一套":"钱不够怎么办？",()=>
+        string PriceLine()=>$"一套地图和探测器要 {price} 枚金币。你们现在有 {coins} 枚。";
+        string BuyLabel()=>coins>=price?"买一套":"钱不够怎么办？";
+        Say("装备店",PriceLine(),BuyLabel(),()=>
         {
             if(coins<price)
             {
@@ -146,6 +149,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
             Say("装备店","地图和探测器收好啦！按 M 看地图，沿小路走过喷泉，留心探测器的声音。","开始探险",Walk,null,null,"gear");
         },"等会儿再来",Walk);
+        refreshCoinDialog=()=>{speech=PriceLine();responses[0]=BuyLabel();};
     }
 
     void Trader()
@@ -241,6 +245,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Update()
     {
+        if(HandleCheatMenu())return;
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();

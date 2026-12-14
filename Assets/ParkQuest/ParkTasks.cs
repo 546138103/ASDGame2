@@ -135,9 +135,10 @@ public sealed partial class ParkQuest
         if(mode==Mode.Hunt)
         {
             coins+=score;
-            Say("彩棚商人",$"这一轮收到了 {score} 只蟋蟀，给你 {score} 枚金币。你们共有 {coins} 枚。"+
-                (coins<price?$"买装备还差 {price-coins} 枚。":""),
-                "再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);
+            string Result()=>$"这一轮收到了 {score} 只蟋蟀，给你 {score} 枚金币。你们共有 {coins} 枚。"+
+                (coins<price?$"买装备还差 {price-coins} 枚。":"");
+            Say("彩棚商人",Result(),"再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);
+            refreshCoinDialog=()=>speech=Result();
         }
         else if(mode==Mode.Fix)
             Say("小乐",$"装好了 {score} / {required} 颗。我们还可以一起再试一次。","再来一次",()=>Begin(Mode.Fix),"稍后再修",Walk);

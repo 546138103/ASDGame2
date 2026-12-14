@@ -334,7 +334,7 @@ public sealed partial class ParkQuest
 
     void LateUpdate()
     {
-        if(party==null)return;
+        if(party==null || MenuOpen)return;
         bool finale=mode==Mode.Reveal || mode==Mode.Win;
         SetEyeView(firstPerson && !finale);
         CaptureLook(InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
@@ -360,6 +360,7 @@ public sealed partial class ParkQuest
     void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
     void OnDisable()
     {
+        CloseCheatMenu();
         CaptureLook(false);
         CinemachineCore.CameraUpdatedEvent.RemoveListener(AfterCameraUpdate);
         SetEyeView(false);
@@ -368,7 +369,7 @@ public sealed partial class ParkQuest
 
     void AfterCameraUpdate(CinemachineBrain brain)
     {
-        if(party==null || brain.OutputCamera!=view || InFirstPerson)return;
+        if(party==null || MenuOpen || brain.OutputCamera!=view || InFirstPerson)return;
         if(!walking[0] && idleTime>=idleTurnDelay)
         {
             for(int i=0;i<party.Length;i++)
