@@ -357,7 +357,7 @@ public sealed partial class ParkQuest
         for(int i=1;i<3;i++)
         {
             var a=party[i].root;
-            Vector3 offset=cameraTarget.rotation*new Vector3(i==1?1.16f:-1.16f,0,-.54f);
+            Vector3 offset=cameraTarget.rotation*new Vector3(i==1?.76f:-.76f,0,.54f);
             var goal=player.position+offset;
             goal.x=Mathf.Clamp(goal.x,-31.8f,19.5f);
             goal.z=Mathf.Clamp(goal.z,-9.65f,32f);
