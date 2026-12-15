@@ -7,6 +7,57 @@ using System.Collections.Generic;
 
 static class ParkSetup
 {
+    [MenuItem("Park Quest/绑定商人与标签挂点")]
+    static void BindMerchants()
+    {
+        var scene=SceneManager.GetActiveScene();
+        if(Application.isPlaying || scene.path!=ParkAtlas.ScenePath)return;
+        var objects=scene.GetRootGameObjects().SelectMany(root=>root.GetComponentsInChildren<Transform>(true)).ToArray();
+        var q=objects.Select(t=>t.GetComponent<ParkQuest>()).FirstOrDefault(p=>p);
+        if(!q)return;
+        Transform Resolve(Transform current,string id)=>current ? current : objects.FirstOrDefault(t=>t.name==id);
+        var shop=Resolve(q.shopMerchant.npc,"Character_73");
+        var trader=Resolve(q.traderMerchant.npc,"Character_79");
+        var gazebo=Resolve(q.merchantGazebo,"SM_Env_Gazebo_01");
+        if(!shop || !trader || !gazebo)
+        {
+            Debug.LogWarning("请先在 Park Quest 中指定装备商人、彩棚商人和凉亭。",q);
+            return;
+        }
+
+        const string action="绑定商人与标签挂点";
+        Undo.IncrementCurrentGroup();
+        int group=Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName(action);
+        void Bind(ParkQuest.Merchant merchant,Transform npc)
+        {
+            merchant.npc=npc;
+            if(merchant.labelAnchor && merchant.labelAnchor.IsChildOf(npc))return;
+            var anchor=npc.Find("LabelAnchor");
+            if(!anchor)
+            {
+                var top=npc.GetComponentsInChildren<Renderer>().Where(r=>r.enabled)
+                    .Select(r=>r.bounds.max.y).DefaultIfEmpty(npc.position.y+1f).Max();
+                anchor=new GameObject("LabelAnchor").transform;
+                Undo.RegisterCreatedObjectUndo(anchor.gameObject,action);
+                Undo.SetTransformParent(anchor,npc,action);
+                Undo.RecordObject(anchor,action);
+                anchor.localRotation=Quaternion.identity;
+                anchor.localScale=Vector3.one;
+                anchor.position=new Vector3(npc.position.x,top+.28f,npc.position.z);
+            }
+            merchant.labelAnchor=anchor;
+        }
+        Undo.RegisterCompleteObjectUndo(q,action);
+        Bind(q.shopMerchant,shop);
+        Bind(q.traderMerchant,trader);
+        q.merchantGazebo=gazebo;
+        if(PrefabUtility.IsPartOfPrefabInstance(q))PrefabUtility.RecordPrefabInstancePropertyModifications(q);
+        Undo.CollapseUndoOperations(group);
+        EditorSceneManager.MarkSceneDirty(scene);
+        SceneView.RepaintAll();
+    }
+
     [MenuItem("Park Quest/配置 Main 场景")]
     static void Install()
     {

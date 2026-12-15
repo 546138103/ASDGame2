@@ -106,7 +106,9 @@ public sealed partial class ParkQuest
             var b=r.bounds;
             if(b.max.y<.55f || b.min.y>5) continue;
             string n=r.name;
-            if(b.max.y>1.2f && b.size.x<12 && b.size.z<12)tall.Add(r);
+            // The roof and the floor supporting the merchant are a single mesh.
+            if(b.max.y>1.2f && b.size.x<12 && b.size.z<12 &&
+               (!merchantGazebo || !r.transform.IsChildOf(merchantGazebo)))tall.Add(r);
             if(IsEquipment(n))continue;
             if(n.Contains("Tree") || n.Contains("Lamp"))
                 obstacles.Add(new Bounds(b.center,new Vector3(.85f,1,.85f)));

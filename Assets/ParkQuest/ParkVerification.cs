@@ -14,7 +14,7 @@ public sealed partial class ParkQuest
         Debug.Log("[Park] heights "+string.Join(", ",party.Select(a=>a.height))+" chest="+chest.GetComponentInChildren<MeshRenderer>(true).bounds);
         Yes();Interact();Yes();Yes();Yes();Yes();
         Check(!equipped && offer && coins==0 && mode==Mode.Walk,"price gate");
-        player.position=World(trader);
+        player.position=World(TraderPoint);
         Interact();Yes();Yes();
         Check(mode==Mode.Hunt,"trader");
         for(int i=0;i<price;i++)

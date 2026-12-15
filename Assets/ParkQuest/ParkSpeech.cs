@@ -22,7 +22,8 @@ public sealed partial class ParkQuest
     }
     string Context()
     {
-        string role=mode==Mode.Talk?who:Near(shop)?"装备店主":Near(trader)?"彩棚商人":"小乐和小美，谁被叫到谁回答";
+        var nearbyMerchant=NearbyMerchant;
+        string role=mode==Mode.Talk?who:nearbyMerchant==shopMerchant?"装备店主":nearbyMerchant==traderMerchant?"彩棚商人":"小乐和小美，谁被叫到谁回答";
         return $"你是幼儿园公园寻宝游戏中的{role}。用简短温和的一句中文回应小朋友，不索取个人信息。"+
           $"当前任务是{Mission}。有{coins}枚金币，装备价格{price}枚。"+
           (mode==Mode.Talk?$"刚说了：{speech}。孩子可以表达这些意思：{responses[0]}、{responses[1]}。":"")+
@@ -42,7 +43,7 @@ public sealed partial class ParkQuest
             if(mode==Mode.Talk){pending=text;return;}
             if(Has(text,"小乐","晓乐","小勒"))pending="小乐";
             else if(Has(text,"小美","晓美"))pending="小美";
-            else if(Has(text,"捉","抓","玩") && Near(trader) && offer)pending="我要玩";
+            else if(Has(text,"捉","抓","玩") && NearbyMerchant==traderMerchant && offer)pending="我要玩";
             else if(Has(text,"修理","修好"))pending="一起修";
             else if(Has(text,"搬","石头","你好","老板","卖","装备","商人"))pending="你好";
         }

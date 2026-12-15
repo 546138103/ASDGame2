@@ -66,6 +66,11 @@ public sealed class ParkRangeEditor : Editor
         Handles.zTest=CompareFunction.Always;
         try
         {
+            if(q.showMerchantZones)
+            {
+                DrawMerchant(q.ShopPoint,q.shopMerchant.radius,new Color(1f,.79f,.15f));
+                DrawMerchant(q.TraderPoint,q.traderMerchant.radius,new Color(.9f,.4f,1f));
+            }
             if(q.showCompanionZones)
             {
                 DrawZone(q.LeMapZone,new Color(.12f,.65f,1f));
@@ -83,6 +88,12 @@ public sealed class ParkRangeEditor : Editor
             Ring(q.StoneClearance,Stone);
         }
         finally { Handles.zTest=previous; }
+    }
+
+    static void DrawMerchant(Vector2 position,float radius,Color color)
+    {
+        using(new Handles.DrawingScope(color))
+            Handles.DrawWireDisc(new Vector3(position.x,.12f,position.y),Vector3.up,radius,2f);
     }
 
     static void DrawZone(Rect area,Color color)

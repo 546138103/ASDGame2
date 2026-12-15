@@ -10,10 +10,35 @@ public sealed partial class ParkQuest : MonoBehaviour
     [Header("队员 · 直接引用 Main 中的角色")]
     public Transform player, le, mei;
     public Camera view;
-    [Header("起点、装备店、彩棚和宝藏  (X, Z)")]
-    public Vector2 start=new(-26,13.55f), shop=new(-26,16.2f), trader=new(-27.8f,22.6f), treasure=new(17,-7.35f);
+    [Header("起点和宝藏 (X, Z)")]
+    public Vector2 start=new(-26,13.55f), treasure=new(17,-7.35f);
+    // Keep the saved coordinates as fallback for scenes created before the NPCs were added.
+    [HideInInspector] public Vector2 shop=new(-26,16.2f), trader=new(-27.8f,22.6f);
     [Min(1)] public float speed=3.8f;
     [Min(1)] public int price=5;
+
+    [Serializable]
+    public sealed class Merchant
+    {
+        [InspectorName("商人角色")] public Transform npc;
+        [InspectorName("标签挂点")] public Transform labelAnchor;
+        [InspectorName("交互半径（米）"),Min(.1f)] public float radius=3.35f;
+        public Vector2 Position(Vector2 fallback) => npc ? new Vector2(npc.position.x,npc.position.z) : fallback;
+        public Vector3 LabelPosition(Vector2 fallback)
+        {
+            if(!npc)return World(fallback,1.25f);
+            if(labelAnchor && labelAnchor.IsChildOf(npc))return labelAnchor.position;
+            return npc.position+Vector3.up*1.35f;
+        }
+    }
+
+    [Header("商人 · 标签与交互")]
+    [InspectorName("装备商人")] public Merchant shopMerchant=new();
+    [InspectorName("彩棚商人")] public Merchant traderMerchant=new();
+    [InspectorName("始终显示的凉亭")] public Transform merchantGazebo;
+    [InspectorName("在 Scene 中显示商人交互范围")] public bool showMerchantZones=true;
+    public Vector2 ShopPoint => shopMerchant.Position(shop);
+    public Vector2 TraderPoint => traderMerchant.Position(trader);
     [Header("捉蟋蟀 · 一只一枚金币")]
     [Min(1)] public float huntSeconds=30;
     [Min(.2f)] public float lifetime=1;
@@ -85,7 +110,17 @@ public sealed partial class ParkQuest : MonoBehaviour
     bool Playing => mode==Mode.Hunt || mode==Mode.Fix || mode==Mode.Map;
     Vector2 Pos => new(player.position.x,player.position.z);
     float Distance => Vector2.Distance(Pos,treasure);
-    bool Near(Vector2 p) => Vector2.Distance(Pos,p)<3.35f;
+    Merchant NearbyMerchant
+    {
+        get
+        {
+            var p=Pos;
+            float toShop=Vector2.Distance(p,ShopPoint),toTrader=Vector2.Distance(p,TraderPoint);
+            if(toTrader<traderMerchant.radius && (toShop>=shopMerchant.radius || toTrader<toShop))
+                return traderMerchant;
+            return toShop<shopMerchant.radius ? shopMerchant : null;
+        }
+    }
     string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
         : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
         : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测器的声音";
@@ -272,9 +307,13 @@ public sealed partial class ParkQuest : MonoBehaviour
             heavy=true;
             Say("我的心声","呀，石头好重！我一个人搬不动。得请小美和小乐一起来。","叫上伙伴",Walk,null,null,"heavy");
         }
-        else if(Near(shop)) Shop();
-        else if(Near(trader)) Trader();
-        else Note(Mission);
+        else
+        {
+            var nearbyMerchant=NearbyMerchant;
+            if(nearbyMerchant==shopMerchant)Shop();
+            else if(nearbyMerchant==traderMerchant)Trader();
+            else Note(Mission);
+        }
     }
 
     void Update()
@@ -313,7 +352,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(Input.GetKeyDown(KeyCode.Alpha2)||phrase=="小美"){Friend(false);return;}
         if(Input.GetKeyDown(KeyCode.M) && equipped){Begin(Mode.Map);return;}
         if(Input.GetKeyDown(KeyCode.E)||phrase=="你好"||phrase=="搬石头"){Interact();return;}
-        if(phrase=="我要玩" && Near(trader)){Begin(Mode.Hunt);return;}
+        if(phrase=="我要玩" && NearbyMerchant==traderMerchant){Begin(Mode.Hunt);return;}
         if(phrase=="一起修" && broken){Friend(true);return;}
         if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         MoveTeam();

@@ -122,6 +122,7 @@ public sealed partial class ParkQuest
         }
         Tag("tag0",le.position+Vector3.up*(party[1].height+.22f));
         Tag("tag1",mei.position+Vector3.up*(party[2].height+.22f));
+        var nearbyMerchant=NearbyMerchant;
         if(equipped)
         {
             UI.Show("tag2",false);
@@ -130,16 +131,17 @@ public sealed partial class ParkQuest
         else
         {
             bool needCoins=offer && coins<price;
-            var destination=needCoins?trader:shop;
+            var merchant=needCoins?traderMerchant:shopMerchant;
+            var destination=needCoins?TraderPoint:ShopPoint;
             string name=needCoins?"彩棚商人":"装备店";
-            Tag("tag2",World(destination,1.25f),Vector2.Distance(Pos,destination)<6);
+            Tag("tag2",merchant.LabelPosition(destination),Vector2.Distance(Pos,destination)<Mathf.Max(6,merchant.radius));
             UI.Label("tag2",name);
-            bool showRoute=!Near(destination);
+            bool showRoute=nearbyMerchant!=merchant;
             UI.Show("route",showRoute);
             if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
-        UI.Show("interact",lit || Near(shop) || Near(trader));
-        UI.Label("interact",lit?"E   搬开石头":Near(shop)?"E   和装备店主说话":"E   和彩棚商人说话");
+        UI.Show("interact",lit || nearbyMerchant!=null);
+        UI.Label("interact",lit?"E   搬开石头":nearbyMerchant==shopMerchant?"E   和装备店主说话":"E   和彩棚商人说话");
         UI.Show("open",equipped);UI.Show("progress",!equipped);
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚金币");
     }
