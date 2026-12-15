@@ -2,7 +2,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-[CustomEditor(typeof(ParkQuest)), CanEditMultipleObjects]
+[CustomEditor(typeof(ParkQuest)), CanEditMultipleObjects]//这一步直接将这个脚本指向ParkQuest实例了，说明这个脚本是用来编辑ParkQuest的Inspector面板的
 public sealed class ParkRangeEditor : Editor
 {
     static Vector3 Center(ParkQuest q) => new(q.treasure.x,.12f,q.treasure.y);
@@ -18,6 +18,10 @@ public sealed class ParkRangeEditor : Editor
         if(q)FocusTreasure(q);
     }
 
+    /// <summary>
+    /// 控制Sence摄像头位置
+    /// </summary>
+    /// <param name="q"></param>
     static void FocusTreasure(ParkQuest q)
     {
         Selection.activeGameObject=q.gameObject;
@@ -30,6 +34,9 @@ public sealed class ParkRangeEditor : Editor
         view.LookAt(Center(q),Quaternion.Euler(90,0,0),size,true);
     }
 
+    /// <summary>
+    /// 这个是在inspector出现一个按键和提示的
+    /// </summary>
     public override void OnInspectorGUI()
     {
         var q=(ParkQuest)target;
@@ -45,7 +52,7 @@ public sealed class ParkRangeEditor : Editor
             if(q.stoneRadius>q.StoneClearance)
                 EditorGUILayout.HelpBox($"为留出触发空间，石头实际阻挡半径已限制为 {q.StoneClearance:0.##} 米。",MessageType.Info);
         }
-        if(DrawDefaultInspector())SceneView.RepaintAll();
+        if(DrawDefaultInspector())SceneView.RepaintAll();//Inspector面板发生变化时，刷新Scene视图
     }
 
     [DrawGizmo(GizmoType.Selected | GizmoType.NonSelected)]
@@ -88,35 +95,35 @@ public sealed class ParkRangeEditor : Editor
         Handles.EndGUI();
     }
 
-    void OnSceneGUI()
-    {
-        var q=(ParkQuest)target;
-        if(targets.Length!=1 || !q.showTreasureGizmos || !q.isActiveAndEnabled ||
-            !SceneView.currentDrawingSceneView.drawGizmos)return;
-        serializedObject.Update();
-        Vector3 center=Center(q);
-        void Adjust(string field,string label,float radius,Vector3 axis,Color color,float min)
-        {
-            Vector3 point=center+axis*radius;
-            float size=HandleUtility.GetHandleSize(point);
-            using(new Handles.DrawingScope(color))
-            {
-                EditorGUI.BeginChangeCheck();
-                var moved=Handles.Slider(point,axis,size*.085f,Handles.DotHandleCap,.05f);
-                if(EditorGUI.EndChangeCheck())
-                {
-                    float value=Mathf.Max(min,Vector3.Dot(moved-center,axis));
-                    if(field==nameof(q.stoneRadius))
-                        value=Mathf.Min(value,Mathf.Min(q.hitRadius,q.faultRadius)-.1f);
-                    serializedObject.FindProperty(field).floatValue=value;
-                }
-            }
-            DrawTag(point,axis,$"{label}  {radius:0.##} m",color);
-        }
-        Adjust(nameof(q.signalRadius),"探测",q.signalRadius,Vector3.forward,Signal,.5f);
-        Adjust(nameof(q.faultRadius),"故障",q.faultRadius,Vector3.right,Fault,.5f);
-        Adjust(nameof(q.hitRadius),"找到",q.hitRadius,Vector3.back,Hit,.5f);
-        Adjust(nameof(q.stoneRadius),"阻挡",q.StoneClearance,Vector3.left,Stone,0);
-        serializedObject.ApplyModifiedProperties();
-    }
+    //void OnSceneGUI()
+    //{
+    //    var q=(ParkQuest)target;
+    //    if(targets.Length!=1 || !q.showTreasureGizmos || !q.isActiveAndEnabled ||
+    //        !SceneView.currentDrawingSceneView.drawGizmos)return;
+    //    serializedObject.Update();
+    //    Vector3 center=Center(q);
+    //    void Adjust(string field,string label,float radius,Vector3 axis,Color color,float min)
+    //    {
+    //        Vector3 point=center+axis*radius;
+    //        float size=HandleUtility.GetHandleSize(point);
+    //        using(new Handles.DrawingScope(color))
+    //        {
+    //            EditorGUI.BeginChangeCheck();
+    //            var moved=Handles.Slider(point,axis,size*.085f,Handles.DotHandleCap,.05f);
+    //            if(EditorGUI.EndChangeCheck())
+    //            {
+    //                float value=Mathf.Max(min,Vector3.Dot(moved-center,axis));
+    //                if(field==nameof(q.stoneRadius))
+    //                    value=Mathf.Min(value,Mathf.Min(q.hitRadius,q.faultRadius)-.1f);
+    //                serializedObject.FindProperty(field).floatValue=value;
+    //            }
+    //        }
+    //        DrawTag(point,axis,$"{label}  {radius:0.##} m",color);
+    //    }
+    //    Adjust(nameof(q.signalRadius),"探测",q.signalRadius,Vector3.forward,Signal,.5f);
+    //    Adjust(nameof(q.faultRadius),"故障",q.faultRadius,Vector3.right,Fault,.5f);
+    //    Adjust(nameof(q.hitRadius),"找到",q.hitRadius,Vector3.back,Hit,.5f);
+    //    Adjust(nameof(q.stoneRadius),"阻挡",q.StoneClearance,Vector3.left,Stone,0);
+    //    serializedObject.ApplyModifiedProperties();
+    //}
 }

@@ -80,7 +80,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     bool Near(Vector2 p) => Vector2.Distance(Pos,p)<3.35f;
     string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
         : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
-        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路探索，听听探测器的声音";
+        : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测器的声音";
 
     void Start()
     {
@@ -225,7 +225,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(d<signalRadius && Time.time>=beep)
         {
             fx.PlayOneShot(ping,.6f);
-            beep=Time.time+Mathf.Lerp(.15f,1.2f,Mathf.InverseLerp(hitRadius,signalRadius,d));
+            beep=Time.time+Mathf.Lerp(.15f,1.2f,Mathf.InverseLerp(hitRadius,signalRadius,d));//越近越快Mathf.Lerp(.15f,1.2f,Mathf.InverseLerp(hitRadius,signalRadius,d))越小，下一次来的越快
         }
     }
 
@@ -304,13 +304,18 @@ public sealed partial class ParkQuest : MonoBehaviour
     static AudioClip Chime(float f,bool chord)
     {
         int n=chord?22050:4800;
+        n = n * 1;
         var clip=AudioClip.Create("Beacon",n,1,22050,false);
         var samples=new float[n];
         for(int i=0;i<n;i++)
         {
             float t=i/22050f;
             float x=t*2*Mathf.PI*f;
-            samples[i]=(.3f*Mathf.Sin(x)+(chord?.18f*Mathf.Sin(1.5f*x):0))*Mathf.Exp(-6f*i/n)*Mathf.Min(1,t*120);
+            samples[i]=(
+                .3f*Mathf.Sin(x)+(
+                chord?.18f*Mathf.Sin(1.5f*x):0
+                )
+                )*Mathf.Exp(-6f*i/n)*Mathf.Min(1,t*120);
         }
         clip.SetData(samples,0);return clip;
     }
