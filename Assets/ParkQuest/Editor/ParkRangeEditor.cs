@@ -51,6 +51,7 @@ public sealed class ParkRangeEditor : Editor
     [DrawGizmo(GizmoType.Selected | GizmoType.NonSelected)]
     static void DrawRanges(ParkQuest q,GizmoType _)
     {
+        if(Camera.current && Camera.current.cameraType!=CameraType.SceneView)return;
         if(!q.showTreasureGizmos || !q.isActiveAndEnabled)return;
         Vector3 center=Center(q);
         // Draw through the tree canopy, in the same XZ plane used by Free and Sense.

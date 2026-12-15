@@ -78,11 +78,9 @@ public sealed partial class ParkQuest : MonoBehaviour
     Vector2 Pos => new(player.position.x,player.position.z);
     float Distance => Vector2.Distance(Pos,treasure);
     bool Near(Vector2 p) => Vector2.Distance(Pos,p)<3.35f;
-    Vector2 Goal => !equipped ? (offer && coins<price ? trader:shop) : treasure;
-    string GoalName => !equipped ? (offer && coins<price ? "彩棚商人":"装备店") : "藏宝点";
     string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
         : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
-        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路跟着方向提示寻找宝藏";
+        : Distance<signalRadius?"跟着提示音靠近石头":"沿小路探索，听听探测器的声音";
 
     void Start()
     {
@@ -97,7 +95,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Intro()=>Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
         "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
 
-    void Help()=>Say("探险手册","C 切换视角。第一人称用鼠标环视，W/S 前后走，A/D 转向，Shift+A/D 侧移，Tab 切换鼠标。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
+    void Help()=>Say("探险手册","C 切换视角。第一人称用鼠标环视，W/S 前后走，A/D 或左右方向键横移，Tab 切换鼠标。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
@@ -130,7 +128,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(equipped){Say("装备店","地图和探测器都在背包里。祝你们寻宝顺利！","谢谢",Walk);return;}
         if(met){Quote();return;}
         Say("装备店","你好呀！这里有专门给探险小队准备的装备。","有什么用？",()=>
-            Say("装备店","地图能告诉你宝藏在哪儿。带上探测器，离宝藏越近，声音就越急。","要多少钱？",Quote,"等会儿再来",Walk),"先看看",Walk,"shop");
+            Say("装备店","在地图上找到自己的位置，小乐会告诉你往哪走。离宝藏越近，探测器的声音就越急。","要多少钱？",Quote,"等会儿再来",Walk),"先看看",Walk,"shop");
     }
 
     void Quote()

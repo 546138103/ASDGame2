@@ -168,12 +168,11 @@ public sealed partial class ParkQuest
     public bool cameraRelativeMovement=true;
 
     [Header("第一人称 · C 键切换")]
-    [Tooltip("探索时按 C 切换。鼠标环视，A/D 转向，Tab 切换鼠标操作。")]
+    [Tooltip("探索时按 C 切换。鼠标环视，A/D 或左右方向键横移，Tab 切换鼠标操作。")]
     public bool firstPerson;
     [Range(.3f,2f)] public float eyeHeight=.68f;
     [Range(40,90)] public float firstPersonFov=65f;
     [Range(.1f,8)] public float lookSensitivity=2.5f;
-    [Range(30,240)] public float keyboardTurnSpeed=105f;
     [Tooltip("第一人称走路时镜头上下起伏的幅度（米）。设为 0 同时关闭左右摆动。")]
     [Range(0,.06f)] public float headBob=.026f;
     [Tooltip("第一人称走动时增加的视野角度。设为 0 固定视野。")]
@@ -203,7 +202,7 @@ public sealed partial class ParkQuest
         if(mode!=Mode.Walk || !eyes)return;
         firstPerson=!firstPerson;
         SetEyeView(firstPerson);
-        if(firstPerson)Note("鼠标环视，A/D 转向，Tab 切换鼠标");
+        if(firstPerson)Note("鼠标环视，A/D 横移，Tab 切换鼠标");
     }
 
     void SetEyeView(bool active)
@@ -252,7 +251,7 @@ public sealed partial class ParkQuest
         CaptureLook(false);
     }
 
-    void LookAround(float turn,float dt)
+    void LookAround()
     {
         // Escape can release the pointer directly inside the Unity editor.
         if(lookCaptured && Cursor.lockState!=CursorLockMode.Locked)cursorFree=true;
@@ -263,13 +262,13 @@ public sealed partial class ParkQuest
         var mouse=lookCaptured && !skipLookDelta
             ? new Vector2(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y")) : Vector2.zero;
         skipLookDelta=false;
-        TurnEyes(turn,mouse,dt);
+        TurnEyes(mouse);
     }
 
-    void TurnEyes(float turn,Vector2 mouse,float dt)
+    void TurnEyes(Vector2 mouse)
     {
         // Mouse axes already represent displacement during this frame.
-        eyeYaw=Mathf.Repeat(eyeYaw+turn*keyboardTurnSpeed*dt+mouse.x*lookSensitivity,360f);
+        eyeYaw=Mathf.Repeat(eyeYaw+mouse.x*lookSensitivity,360f);
         eyePitch=Mathf.Clamp(eyePitch-mouse.y*lookSensitivity,-65f,75f);
     }
 
@@ -304,12 +303,7 @@ public sealed partial class ParkQuest
         int forward=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1:0)
             -(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1:0);
         int side=Mathf.Clamp(ad+arrows,-1,1);
-        if(InFirstPerson)
-        {
-            bool strafe=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
-            LookAround(strafe?arrows:side,dt);
-            side=strafe?ad:0;
-        }
+        if(InFirstPerson)LookAround();
         MoveInDirection(new Vector2(side,forward),dt);
     }
 

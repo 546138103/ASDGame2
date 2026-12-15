@@ -222,14 +222,10 @@ static class ParkUISetup
         var map=Node(stage,"06 地图定位",0,0,1280,720,"map");
         var frame=Panel(map,"mapFrame","地图边框",303,97,674,576,paper,8);
         Stretch(Photo(frame,"atlas","地图 · 定位区",7,7,660,562,"Atlas"),7);
-        for(int i=0;i<2;i++)
-        {
-            var id=i==0?"end":"answer";
-            var pin=Panel(map,id,i==0?"终点":"定位反馈",i==0?909:406,i==0?597:310,30,30,white,15,false);
-            Stretch(Panel(pin,id+"Dot","标记",5,5,20,20,i==0?sun:jade,11,false),4.5f);
-            Caption(Panel(pin,null,"说明",-35,-38,100,34,ink,16,false),id,i==0?"终点":"你在这里",18,white);
-        }
-        Label(map,"clue","小乐的提示",35,175,238,285,"上方是前方\n\n黄色是终点\n\n找找身边的景物",24,paper);
+        var pin=Panel(map,"answer","定位反馈",406,310,30,30,white,15,false);
+        Stretch(Panel(pin,"answerDot","标记",5,5,20,20,jade,11,false),4.5f);
+        Caption(Panel(pin,null,"说明",-35,-38,100,34,ink,16,false),"answer","你在这里",18,white);
+        Label(map,"clue","小乐的提示",35,175,238,285,"上方是前方\n\n看看周围的景物\n\n找出你的位置",24,paper);
 
         var tools=Node(stage,"07 小游戏通用栏",0,0,1280,720,"tools");
         var bar=Panel(tools,null,"顶部操作栏",20,15,1240,73,paper);

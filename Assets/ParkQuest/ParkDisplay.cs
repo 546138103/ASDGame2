@@ -45,6 +45,8 @@ public sealed partial class ParkQuest
         UI.Bind("camera",SwitchHands);UI.Bind("exit",()=>{if(Playing)LeaveTask();});
         UI.Bind("restart",()=>SceneManager.LoadScene(SceneManager.GetActiveScene().path));
         UI.Show("sample",false);
+        // Existing Main canvases still contain the old destination pin and its caption.
+        if(UI.bindings.Exists(b=>b.key=="end"))UI.Show("end",false);
         UI.Screen("talk",true);
         Canvas.ForceUpdateCanvases();
         UI.refresh=Display;
@@ -101,7 +103,7 @@ public sealed partial class ParkQuest
     void DisplayHud()
     {
         if(movementHint)movementHint.text=!InFirstPerson ? thirdPersonHint :
-            cursorFree ? "Tab 恢复环视    A/D 转向" : "W/S 移动   A/D 转向   Tab 鼠标";
+            cursorFree ? "Tab 恢复环视    A/D 横移" : "W/S 前后   A/D 横移   Tab 鼠标";
         UI.Show("perspective",eyes!=null);
         UI.Label("perspective",InFirstPerson?"第三人称  C":"第一人称  C");
         UI.Label("clock","寻宝小队    /    "+Clock);UI.Label("mission",Mission);
@@ -114,11 +116,21 @@ public sealed partial class ParkQuest
         }
         Tag("tag0",le.position+Vector3.up*(party[1].height+.22f));
         Tag("tag1",mei.position+Vector3.up*(party[2].height+.22f));
-        Tag("tag2",World(Goal,1.25f),Vector2.Distance(Pos,Goal)<6);UI.Label("tag2",GoalName);
-        UI.Show("route",!Near(Goal));
-        if(!Near(Goal))
+        if(equipped)
         {
-            UI.Label("route",GoalName+"   /   "+compass[ViewDirection(Goal)]);
+            UI.Show("tag2",false);
+            UI.Show("route",false);
+        }
+        else
+        {
+            bool needCoins=offer && coins<price;
+            var destination=needCoins?trader:shop;
+            string name=needCoins?"彩棚商人":"装备店";
+            Tag("tag2",World(destination,1.25f),Vector2.Distance(Pos,destination)<6);
+            UI.Label("tag2",name);
+            bool showRoute=!Near(destination);
+            UI.Show("route",showRoute);
+            if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
         UI.Show("interact",lit || Near(shop) || Near(trader));
         UI.Label("interact",lit?"E   搬开石头":Near(shop)?"E   和装备店主说话":"E   和彩棚商人说话");
@@ -159,14 +171,13 @@ public sealed partial class ParkQuest
         }
         else if(map)
         {
-            UI.Move("end",MapPoint(treasure));
             UI.Show("answer",review);
             if(review)
             {
                 UI.Move("answer",correct?MapPoint(Pos):answer);
                 UI["answerDot"].shape.color=correct?green:red;UI.Label("answer",correct?"你在这里":"再试试");
             }
-            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"再看看路和树，\n我们在哪儿？"):"上方是前方\n\n黄色是终点\n\n找找身边的景物");
+            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"再看看路和树，\n我们在哪儿？"):"上方是前方\n\n看看周围的景物\n\n找出你的位置");
         }
         else
         {
