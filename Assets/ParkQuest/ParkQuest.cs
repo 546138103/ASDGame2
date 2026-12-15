@@ -25,6 +25,13 @@ public sealed partial class ParkQuest : MonoBehaviour
     [Header("地图与安慰 · 从拿到装备起计时（秒）")]
     [Min(1)] public float mapEvery=180, firstComfort=300, secondComfort=600;
     [Min(.5f)] public float mapTolerance=3.5f;
+    [Header("伙伴触发区 · 拿到装备后每局各触发一次")]
+    [InspectorName("在 Scene 中显示触发区"),Tooltip("蓝框触发小乐地图，粉框触发小美哭泣。关闭显示不影响触发。")]
+    public bool showCompanionZones=true;
+    [InspectorName("小乐地图 · 中心 (X, Z)")] public Vector2 leMapCenter=new(6.9f,16.1f);
+    [InspectorName("小乐地图 · 宽深 (X, Z)")] public Vector2 leMapSize=new(6.9f,7.2f);
+    [InspectorName("小美哭泣 · 中心 (X, Z)")] public Vector2 meiCryCenter=new(-25f,-4.3f);
+    [InspectorName("小美哭泣 · 宽深 (X, Z)")] public Vector2 meiCrySize=new(6.2f,5.3f);
     [Header("任务输入")]
     public bool useCamera=true;
     [Min(0)] public int cameraIndex;
@@ -62,6 +69,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     enum Mode { Talk, Walk, Hunt, Fix, Map, Reveal, Win }
     Mode mode;
     bool equipped,broken,repaired,lit,heavy,askedLe,askedMei,met,offer,started;
+    bool leMapTriggered,meiCryTriggered;
     int coins,comforts,rounds;
     float elapsed,sinceGear,nextMap,beep,toastUntil,untilChoice;
     string toast,who,speech;
@@ -181,6 +189,34 @@ public sealed partial class ParkQuest : MonoBehaviour
         Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?$"宝藏在我们的{compass[ViewDirection(treasure)]}。看看地图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问店主吧。","一起走",Walk);
     }
 
+    // The second coordinate is world Z. Both Scene gizmos and gameplay use these bounds.
+    static Rect Zone(Vector2 center,Vector2 size)
+    {
+        size=Vector2.Max(Vector2.zero,size);
+        return new Rect(center-size*.5f,size);
+    }
+    public Rect LeMapZone => Zone(leMapCenter,leMapSize);
+    public Rect MeiCryZone => Zone(meiCryCenter,meiCrySize);
+
+    bool TryCompanionZone()
+    {
+        if(!equipped || mode!=Mode.Walk)return false;
+        if(!leMapTriggered && LeMapZone.Contains(Pos))
+        {
+            leMapTriggered=true;
+            nextMap=sinceGear+mapEvery;
+            Begin(Mode.Map);
+            return true;
+        }
+        if(!meiCryTriggered && MeiCryZone.Contains(Pos))
+        {
+            meiCryTriggered=true;
+            Comfort();
+            return true;
+        }
+        return false;
+    }
+
     void Comfort()
     {
         comforts++; rounds=0;
@@ -281,6 +317,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(phrase=="一起修" && broken){Friend(true);return;}
         if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         MoveTeam();
+        if(TryCompanionZone())return;
         Sense();
     }
 

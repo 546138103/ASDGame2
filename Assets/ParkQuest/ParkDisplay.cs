@@ -67,8 +67,7 @@ public sealed partial class ParkQuest
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
         UI.Label("mic",listening?(cloud.Connected?"关闭语音 V":"连接中 V"):"豆包语音 V");
-        bool sad=mode==Mode.Talk && who.StartsWith("小美  /") &&
-            view.WorldToViewportPoint(mei.position).z>0;
+        bool sad=mode==Mode.Talk && who.StartsWith("小美  /");
         UI.Show("tears",sad);
         if(mode==Mode.Talk)
         {
@@ -84,7 +83,14 @@ public sealed partial class ParkQuest
             }
             if(sad)
             {
-                UI.Move("tears",ScreenAt(mei.position+Vector3.up*party[2].height));
+                // Mei often walks behind the first-person camera. Keep the tears visible by her name.
+                var head=mei.position+Vector3.up*party[2].height;
+                var point=ScreenAt(head);
+                var label=UI.Area("speaker");
+                if(view.WorldToViewportPoint(head).z<=0 || point.x<24 || point.x>UI.stage.rect.width-24 ||
+                    point.y<24 || point.y+48>label.yMin)
+                    point=new Vector2(label.xMax+32,label.yMin);
+                UI.Move("tears",point);
                 for(int i=0;i<2;i++)UI[i==0?"tear0":"tear1"].rect.anchoredPosition=new Vector2(5+i*34,-34-Mathf.Repeat(Time.time*72+i*13,28));
             }
         }

@@ -59,13 +59,19 @@ public sealed class ParkRangeEditor : Editor
     static void DrawRanges(ParkQuest q,GizmoType _)
     {
         if(Camera.current && Camera.current.cameraType!=CameraType.SceneView)return;
-        if(!q.showTreasureGizmos || !q.isActiveAndEnabled)return;
+        if(!q.isActiveAndEnabled)return;
         Vector3 center=Center(q);
         // Draw through the tree canopy, in the same XZ plane used by Free and Sense.
         var previous=Handles.zTest;
         Handles.zTest=CompareFunction.Always;
         try
         {
+            if(q.showCompanionZones)
+            {
+                DrawZone(q.LeMapZone,new Color(.12f,.65f,1f));
+                DrawZone(q.MeiCryZone,new Color(1f,.28f,.48f));
+            }
+            if(!q.showTreasureGizmos)return;
             void Ring(float radius,Color color)
             {
                 using(new Handles.DrawingScope(color))
@@ -77,6 +83,18 @@ public sealed class ParkRangeEditor : Editor
             Ring(q.StoneClearance,Stone);
         }
         finally { Handles.zTest=previous; }
+    }
+
+    static void DrawZone(Rect area,Color color)
+    {
+        if(area.width<=0 || area.height<=0)return;
+        Vector3[] corners={
+            new(area.xMin,.12f,area.yMin),new(area.xMin,.12f,area.yMax),
+            new(area.xMax,.12f,area.yMax),new(area.xMax,.12f,area.yMin)
+        };
+        var fill=color;
+        fill.a=.15f;
+        Handles.DrawSolidRectangleWithOutline(corners,fill,color);
     }
 
     static void DrawTag(Vector3 point,Vector3 axis,string text,Color color)
