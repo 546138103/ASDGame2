@@ -32,7 +32,7 @@ public sealed partial class ParkQuest
         Comfort();Respond("你怎么这么笨");Check(rounds==0,"negative comfort");
         foreach(var line in kind)Respond(line);
         Check(rounds==4,"comfort");Yes();
-        player.position=World(treasure+Vector2.up*2);Sense();
+        player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,faultRadius,.75f));Sense();
         Check(broken && !lit && !repaired,"fault");Yes();Friend(true);Yes();
         Check(mode==Mode.Fix,"repair");
         LeaveTask();Yes();
@@ -44,7 +44,7 @@ public sealed partial class ParkQuest
             Grab(Cell(Array.IndexOf(tray,target)).center);Release(hole);
         }
         Check(!broken && repaired,"fixed");Yes();
-        player.position=World(treasure+Vector2.up*1.15f);
+        player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,hitRadius,.5f));
         Sense();Check(lit,"steady");
         Interact();Yes();Friend(true);Yes();Check(askedLe && !askedMei && mode!=Mode.Reveal,"one friend");
         Yes();Friend(false);Yes();

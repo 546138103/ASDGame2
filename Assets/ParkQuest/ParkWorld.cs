@@ -5,9 +5,25 @@ using UnityEngine;
 
 public sealed partial class ParkQuest
 {
+    [Header("宝箱 · Scene 范围")]
+    public bool showTreasureGizmos=true;
+    [Tooltip("石头阻挡半径（米）。实际值会给故障和找到宝箱的触发范围至少留出 0.1 米。")]
+    [Min(0)] public float stoneRadius=.87f;
+    public float StoneClearance => Mathf.Clamp(stoneRadius,0,Mathf.Min(hitRadius,faultRadius)-.1f);
+
+    [Header("游乐设施通行")]
+    [Tooltip("只阻挡孩子身体碰到的设备。取消勾选可直接穿过游乐设施。")]
+    public bool blockPlaygroundEquipment=true;
+    [Tooltip("孩子通过设备间隙时的身体半径（米），越小越容易穿过窄缝。")]
+    [Range(.12f,.35f)] public float playgroundRadius=.19f;
+    [Tooltip("北侧滑板场有下沉地形。取消勾选可以进入，角色仍按平地高度行走。")]
+    public bool blockSkatePark=true;
+
     static Vector3 World(Vector2 p,float y=.04f)=>new(p.x,y,p.y);
     readonly List<Renderer> tall=new();
     readonly List<Bounds> obstacles=new();
+    readonly HashSet<Collider> equipment=new();
+    readonly Collider[] nearby=new Collider[32];
     Transform stone,chest;
     Actor[] party;
     float stride,limitTime;
@@ -67,6 +83,23 @@ public sealed partial class ParkQuest
         PrepareFirstPerson();
         view.clearFlags=CameraClearFlags.SolidColor;
         view.backgroundColor=new Color32(148,190,132,255);
+        PrepareObstacles();
+        stone=Prop("Stone");chest=Prop("Chest");
+        chest.gameObject.SetActive(false);
+    }
+
+    // The pack uses both spellings (including "Plaground" on the swings).
+    static bool IsEquipment(string n) =>
+        n.StartsWith("SM_Prop_Playground_") || n.StartsWith("SM_Prop_Plaground_") ||
+        n.Contains("Ride") || n.Contains("Rocker") || n.Contains("Tyre_Swing");
+
+    void PrepareObstacles()
+    {
+        tall.Clear();
+        obstacles.Clear();
+        equipment.Clear();
+        foreach(var c in FindObjectsByType<Collider>(FindObjectsSortMode.None))
+            if(IsEquipment(c.name))equipment.Add(c);
         foreach(var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
         {
             if(r.transform.IsChildOf(player))continue;
@@ -74,15 +107,24 @@ public sealed partial class ParkQuest
             if(b.max.y<.55f || b.min.y>5) continue;
             string n=r.name;
             if(b.max.y>1.2f && b.size.x<12 && b.size.z<12)tall.Add(r);
+            if(IsEquipment(n))continue;
             if(n.Contains("Tree") || n.Contains("Lamp"))
                 obstacles.Add(new Bounds(b.center,new Vector3(.85f,1,.85f)));
-            else if(n.Contains("Seat")||n.Contains("Table")||n.Contains("Ride")||n.Contains("Rocker")||n.Contains("Bin")||n.Contains("Balloon"))
+            else if(n.Contains("Seat")||n.Contains("Table")||n.Contains("Bin")||n.Contains("Balloon"))
             {
                 b.Expand(.35f);obstacles.Add(b);
             }
         }
-        stone=Prop("Stone");chest=Prop("Chest");
-        chest.gameObject.SetActive(false);
+    }
+
+    bool HitsEquipment(Vector2 p)
+    {
+        // Allow low ground trim and overhead beams. Only test the child's body.
+        float r=playgroundRadius;
+        int count=Physics.OverlapCapsuleNonAlloc(World(p,.14f+r),World(p,.94f-r),r,
+            nearby,Physics.AllLayers,QueryTriggerInteraction.Ignore);
+        for(int i=0;i<count;i++)if(equipment.Contains(nearby[i]))return true;
+        return false;
     }
 
     Transform Prop(string id)
@@ -105,12 +147,12 @@ public sealed partial class ParkQuest
     bool Free(Vector2 p)
     {
         if(p.x< -31.6f || p.x>19.2f || p.y< -9.4f || p.y>31.8f) return false;
-        if((p.x> -23 && p.y>19.4f) || (p.x> -7.1f && p.x<10.3f && p.y<2.35f && p.y> -5.3f))return false;
-        if(Vector2.Distance(p,new Vector2(8,8.7f))<3.05f || Vector2.Distance(p,treasure)<.87f)return false;
+        if(blockSkatePark && p.x> -23 && p.y>19.4f)return false;
+        if(Vector2.Distance(p,new Vector2(8,8.7f))<3.05f || Vector2.Distance(p,treasure)<StoneClearance)return false;
         if(Vector2.Distance(p,new Vector2(-23.5f,1.9f))<4.3f || Vector2.Distance(p,new Vector2(-18.8f,-1.6f))<4f)return false;
         if(Vector2.Distance(p,new Vector2(-26,18.25f))<1.8f)return false;
         foreach(var b in obstacles) if(b.Contains(World(p,b.center.y)))return false;
-        return true;
+        return !blockPlaygroundEquipment || !HitsEquipment(p);
     }
 
     [Header("Cinemachine · 跟随与停步转身")]
