@@ -1,6 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using System.Reflection;
 
 [CustomEditor(typeof(ParkQuest)), CanEditMultipleObjects]//这一步直接将这个脚本指向ParkQuest实例了，说明这个脚本是用来编辑ParkQuest的Inspector面板的
 public sealed class ParkRangeEditor : Editor
@@ -40,6 +41,10 @@ public sealed class ParkRangeEditor : Editor
     public override void OnInspectorGUI()
     {
         var q=(ParkQuest)target;
+        serializedObject.Update();
+        using(new EditorGUI.DisabledScope(true))
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"));
+        DrawPoseSettings(q);
         if(targets.Length==1)
         {
             if(GUILayout.Button("定位宝箱范围（Scene 俯视）"))FocusTreasure(q);
@@ -52,8 +57,43 @@ public sealed class ParkRangeEditor : Editor
             if(q.stoneRadius>q.StoneClearance)
                 EditorGUILayout.HelpBox($"为留出触发空间，石头实际阻挡半径已限制为 {q.StoneClearance:0.##} 米。",MessageType.Info);
         }
-        if(DrawDefaultInspector())SceneView.RepaintAll();//Inspector面板发生变化时，刷新Scene视图
+        DrawPropertiesExcluding(serializedObject,"m_Script",nameof(q.poseMovement),nameof(q.poseSettings),nameof(q.showPoseValues));
+        if(serializedObject.ApplyModifiedProperties())SceneView.RepaintAll();//Inspector面板发生变化时，刷新Scene视图
     }
+
+    static readonly FieldInfo[] poseFields=typeof(ParkPoseSettings).GetFields(BindingFlags.Public|BindingFlags.Instance);
+
+    void DrawPoseSettings(ParkQuest q)
+    {
+        var enabled=serializedObject.FindProperty(nameof(q.poseMovement));
+        EditorGUILayout.PropertyField(enabled,new GUIContent("启用体感（仅第一人称）",enabled.tooltip));
+        var group=serializedObject.FindProperty(nameof(q.poseSettings));
+        group.isExpanded=EditorGUILayout.Foldout(group.isExpanded,"体感检测参数",true);
+        if(group.isExpanded)
+        {
+            using(new EditorGUI.IndentLevelScope())
+            {
+                foreach(var field in poseFields)
+                {
+                    var p=group.FindPropertyRelative(field.Name);
+                    var label=field.GetCustomAttribute<InspectorNameAttribute>()?.displayName ?? p.displayName;
+                    EditorGUILayout.PropertyField(p,new GUIContent(label,p.tooltip));
+                }
+                if(q.poseSettings.fullTurn<=q.poseSettings.deadZone)
+                    EditorGUILayout.HelpBox("满速转肩角度应大于转向死区。",MessageType.Warning);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(q.showPoseValues)),new GUIContent("游戏内显示体感读数"));
+            }
+        }
+        if(targets.Length==1 && Application.isPlaying && q.poseMovement)
+        {
+            EditorGUILayout.LabelField(q.PoseStatus,EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(q.PoseReadings);
+            if(GUILayout.Button("重新校准站姿（R）"))q.CalibratePose();
+        }
+        EditorGUILayout.Space();
+    }
+
+    public override bool RequiresConstantRepaint()=>Application.isPlaying && target is ParkQuest q && q.poseMovement;
 
     [DrawGizmo(GizmoType.Selected | GizmoType.NonSelected)]
     static void DrawRanges(ParkQuest q,GizmoType _)

@@ -201,7 +201,7 @@ public sealed partial class ParkQuest
 
     void TogglePerspective()
     {
-        if(mode!=Mode.Walk || !eyes)return;
+        if(mode!=Mode.Walk || !eyes || poseActive)return;
         firstPerson=!firstPerson;
         SetEyeView(firstPerson);
         if(firstPerson)Note("鼠标环视，A/D 横移，Tab 切换鼠标");
@@ -248,6 +248,7 @@ public sealed partial class ParkQuest
 
     void OnApplicationFocus(bool focused)
     {
+        if(!focused && poseCamera!=null)StopPoseCapture(false);
         if(focused || !lookCaptured)return;
         cursorFree=true;
         CaptureLook(false);
@@ -300,6 +301,7 @@ public sealed partial class ParkQuest
     void MoveTeam()
     {
         float dt=Mathf.Min(Time.deltaTime,.08f);
+        if(poseActive){MoveByPose(dt);return;}
         int ad=(Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0);
         int arrows=(Input.GetKey(KeyCode.RightArrow)?1:0)-(Input.GetKey(KeyCode.LeftArrow)?1:0);
         int forward=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1:0)
@@ -324,6 +326,7 @@ public sealed partial class ParkQuest
         var travel=inputBasis*new Vector3(axis.x,0,axis.y).normalized;
         var p=Pos;
         var step=new Vector2(travel.x,travel.z)*(speed*dt);
+        if(poseActive)step*=poseSettings.speedScale;
         Vector2 want=p+step;
         if(!equipped)
         {
@@ -374,8 +377,9 @@ public sealed partial class ParkQuest
     {
         if(party==null || MenuOpen)return;
         bool finale=mode==Mode.Reveal || mode==Mode.Win;
-        SetEyeView(firstPerson && !finale);
-        CaptureLook(InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
+        if(poseCamera!=null && mode!=Mode.Walk)StopPoseCapture(false);
+        SetEyeView((poseActive || firstPerson) && !finale);
+        CaptureLook(!poseActive && InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
         if(mode!=Mode.Walk)walkBlend=0;
         if(InFirstPerson)UpdateEyes();
         if(mode!=Mode.Walk)
@@ -398,6 +402,8 @@ public sealed partial class ParkQuest
     void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
     void OnDisable()
     {
+        hands.Dispose();
+        StopPoseCapture(false);
         CloseCheatMenu();
         CaptureLook(false);
         CinemachineCore.CameraUpdatedEvent.RemoveListener(AfterCameraUpdate);

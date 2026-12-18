@@ -21,13 +21,14 @@ public sealed partial class ParkQuest
         if(game==Mode.Hunt){timeLeft=huntSeconds;spawn=0;Speak("play");}
         if(game==Mode.Fix){timeLeft=repairSeconds;FillTray();Speak(null);}
         if(game==Mode.Map) MapAudio(邀请定位);
-        if(useCamera)hands.Open(cameraIndex);
+        StopPoseCapture(useCamera);
+        if(useCamera)hands.Open(cameraIndex,webcam);
     }
     void SwitchHands()
     {
         useCamera=!useCamera;
         held=-1;handDrag=lastGrip=false;
-        if(useCamera)hands.Open(cameraIndex);else hands.Dispose();
+        if(useCamera)hands.Open(cameraIndex,webcam);else hands.Dispose();
     }
     void FillTray()
     {

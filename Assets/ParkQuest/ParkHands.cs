@@ -14,9 +14,7 @@ public sealed class ParkHands : IDisposable
     public bool closed { get; private set; }
     public bool visible { get; private set; }
     public string status { get; private set; } = "鼠标";
-    WebCamTexture camera;
-    Texture2D buffer;
-    Color32[] pixels;
+    ParkWebcam camera;
     HandLandmarker task;
     HandLandmarkerResult result;
     float lastSeen, next, started;
@@ -29,15 +27,13 @@ public sealed class ParkHands : IDisposable
             new BaseOptions(modelAssetBuffer:model), RunningMode.VIDEO, numHands:1));
     }
 
-    public void Open(int index)
+    public void Open(int index,ParkWebcam source)
     {
         Dispose();
         try
         {
-            var devices = WebCamTexture.devices;
-            if (devices.Length == 0) { status="无相机 · 鼠标"; return; }
-            camera = new WebCamTexture(devices[Mathf.Clamp(index,0,devices.Length-1)].name,640,480,30);
-            camera.Play();
+            camera=source;
+            camera.Open(index);
             status="相机启动中";
             started=Time.realtimeSinceStartup;
             next=lastSeen=0;
@@ -47,32 +43,21 @@ public sealed class ParkHands : IDisposable
 
     public void Poll()
     {
-        if (!camera) return;
+        if (camera==null) return;
         float now=Time.realtimeSinceStartup;
         if(now-lastSeen>.32f) visible=closed=false;
         if(!visible && now-started>5) status="未见手 · 可用鼠标";
-        if(now<next || !camera.didUpdateThisFrame || camera.width<=16) return;
+        if(now<next || !camera.Ready) return;
         next=now+.033f;
         try
         {
-            int w=camera.width,h=camera.height;
             if(task==null)
             {
                 task=CreateTask();
                 result=HandLandmarkerResult.Alloc(1);
             }
-            if(!buffer || buffer.width!=w || buffer.height!=h)
-            {
-                if(buffer) UnityEngine.Object.Destroy(buffer);
-                buffer=new Texture2D(w,h,TextureFormat.RGBA32,false);
-                pixels=new Color32[w*h];
-            }
-            camera.GetPixels32(pixels);
-            // Unity starts at the bottom left. Mirror X for a self-facing cursor.
-            if(camera.videoVerticallyMirrored)
-                for(int i=0;i<h;i++) Array.Reverse(pixels,i*w,w);
-            else Array.Reverse(pixels);
-            buffer.SetPixels32(pixels);
+            var buffer=camera.Read(true);
+            int w=buffer.width,h=buffer.height;
             using var image=new Mediapipe.Image(Mediapipe.ImageFormat.Types.Format.Srgba,buffer);
             stamp=Math.Max(stamp+1,(long)(Time.realtimeSinceStartupAsDouble*1000));
             if(!task.TryDetectForVideo(image,stamp,null,ref result) || result.handLandmarks.Count==0) return;
@@ -105,12 +90,12 @@ public sealed class ParkHands : IDisposable
         status="相机不可用 · 鼠标";
     }
 
-    public void Dispose()
+    public void Dispose()=>Close(false);
+    public void Close(bool keepCamera)
     {
-        if(camera) { camera.Stop(); UnityEngine.Object.Destroy(camera); camera=null; }
-        if(buffer) { UnityEngine.Object.Destroy(buffer); buffer=null; }
+        if(!keepCamera)camera?.Dispose();
+        camera=null;
         (task as IDisposable)?.Dispose(); task=null;
-        pixels=null;
         visible=closed=false;
         status="鼠标";
     }

@@ -37,7 +37,12 @@ public sealed partial class ParkQuest
         UI.EnsureViewButton();
         movementHint=UI["le"].rect.parent.Find("移动说明")?.GetComponent<TMPro.TextMeshProUGUI>();
         if(movementHint)thirdPersonHint=movementHint.text;
-        UI.Bind("perspective",TogglePerspective);
+        UI.Bind("perspective",()=>
+        {
+            if(!poseActive){TogglePerspective();return;}
+            poseMovement=false;
+            SyncPoseMode();
+        });
         UI.Bind("mic",ToggleMic);
         UI.Bind("yes",()=>Choose(0));UI.Bind("no",()=>Choose(1));
         UI.Bind("le",()=>Friend(true));UI.Bind("mei",()=>Friend(false));
@@ -108,10 +113,10 @@ public sealed partial class ParkQuest
     }
     void DisplayHud()
     {
-        if(movementHint)movementHint.text=!InFirstPerson ? thirdPersonHint :
+        if(movementHint)movementHint.text=poseActive ? PoseHint : !InFirstPerson ? thirdPersonHint :
             cursorFree ? "Tab 恢复环视    A/D 横移" : "W/S 前后   A/D 横移   Tab 鼠标";
         UI.Show("perspective",eyes!=null);
-        UI.Label("perspective",InFirstPerson?"第三人称  C":"第一人称  C");
+        UI.Label("perspective",poseActive?"退出体感 F3":InFirstPerson?"第三人称  C":"第一人称  C");
         UI.Label("clock","寻宝小队    /    "+Clock);UI.Label("mission",Mission);
         UI.Label("coins",coins+"  金币");UI.Show("detector",equipped);
         if(equipped)

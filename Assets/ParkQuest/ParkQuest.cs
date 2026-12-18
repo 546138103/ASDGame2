@@ -138,7 +138,9 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Intro()=>Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
         "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
 
-    void Help()=>Say("探险手册","C 切换视角。第一人称用鼠标环视，W/S 前后走，A/D 或左右方向键横移，Tab 切换鼠标。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
+    void Help()=>Say("探险手册",poseActive
+        ?"正对镜头站稳，肩膀和膝盖都要入镜。左右交替踏步前进，转肩改变方向，回正就停止转向。R 重新校准，F3 恢复键鼠。"
+        :"C 切换视角，第一人称用鼠标环视，WASD 移动，Tab 切换鼠标。F3 开启踏步体感。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
@@ -154,7 +156,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Walk()
     {
-        if(Playing) { hands.Dispose(); StopMapAudio(); }
+        if(Playing) { hands.Close(poseActive && poseMovement); StopMapAudio(); }
         mode=Mode.Walk;
         toastUntil=0;
         Speak(null);
@@ -318,7 +320,11 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Update()
     {
-        if(HandleCheatMenu())return;
+        if(HandleCheatMenu())
+        {
+            if(poseCamera!=null)StopPoseCapture(false);
+            return;
+        }
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
@@ -338,6 +344,8 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
+        if(Input.GetKeyDown(KeyCode.F3))poseMovement=!poseMovement;
+        SyncPoseMode();
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
         if(equipped)
         {

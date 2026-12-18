@@ -32,6 +32,48 @@ static class ParkChecks
             Check();
         }
     }
+    [MenuItem("Park Quest/体感移动自检（无需摄像头）")]
+    static void CheckPose()
+    {
+        var settings=new ParkPoseSettings();
+        var motion=new ParkPoseMotion();
+        int frame=0;
+        void Feed(int count,float angle,float lift,float confidence=.95f)
+        {
+            for(int i=0;i<count;i++)motion.Sample(settings,frame++*.05f,5+angle,.01f+lift,confidence);
+        }
+        void Check(bool ok,string step)
+        {
+            if(!ok)throw new InvalidOperationException("[Park] 体感自检失败 · "+step);
+        }
+        Feed(30,0,0);
+        Feed(8,6,.04f);
+        Check(motion.Calibrated && !motion.Walking && motion.TurnRate==0,"站立与死区");
+        Feed(16,0,.23f);
+        Check(!motion.Walking,"单腿停留");
+        Feed(5,0,0);
+        Feed(5,0,-.22f);
+        Check(motion.Walking,"交替踏步");
+        Feed(4,0,0);
+        Feed(6,40,.23f);
+        Check(motion.Walking && motion.TurnRate>85,"边走边右转");
+        Feed(16,-40,.23f);
+        Check(!motion.Walking && motion.TurnRate< -85,"停步并左转");
+        settings.invertTurn=true;
+        Feed(1,-40,.23f);
+        Check(motion.TurnRate>85,"反转方向");
+        Feed(1,-40,.23f,.2f);
+        Check(!motion.Tracking && !motion.Walking && motion.TurnRate==0,"关键点丢失");
+        Feed(5,40,.23f);
+        Feed(5,40,-.23f);
+        Check(motion.Walking,"恢复追踪");
+        motion.Tick(settings,frame*.05f+settings.timeout);
+        Check(!motion.Walking && motion.TurnRate==0,"画面超时");
+        motion.ResetCalibration();
+        Check(!motion.Calibrated,"重新校准");
+        Debug.Log("[Park] PASS 体感移动自检");
+    }
+
     [MenuItem("Park Quest/运行流程自检")]
     static void Check()
     {
