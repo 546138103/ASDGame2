@@ -14290,7 +14290,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!114 &331031629
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -48467,7 +48467,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u518D\u6765\u4E00\u6B21"
+  m_text: "\u4E00\u8D77\u51FA\u53D1"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
   m_sharedMaterial: {fileID: 4104053088447671557, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
@@ -50405,8 +50405,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u8FD9\u4E00\u8F6E\u6536\u5230\u4E86 9 \u53EA\u87CB\u87C0\uFF0C\u7ED9\u4F60
-    9 \u679A\u91D1\u5E01\u3002\u4F60\u4EEC\u5171\u6709 10 \u679A\u3002"
+  m_text: "\u8001\u5E08\u628A\u5B9D\u85CF\u85CF\u5728\u516C\u56ED\u91CC\u5566\uFF01\u548C\u5C0F\u4E50\u3001\u5C0F\u7F8E\u7EC4\u6210\u5BFB\u5B9D\u5C0F\u961F\uFF0C\u5148\u5230\u51C9\u4EAD\u770B\u770B\u88C5\u5907\u5427\u3002"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
   m_sharedMaterial: {fileID: 4104053088447671557, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
@@ -50728,7 +50727,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!114 &1309073106
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -59066,7 +59065,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u56DE\u516C\u56ED"
+  m_text: "\u600E\u4E48\u73A9"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
   m_sharedMaterial: {fileID: 4104053088447671557, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
@@ -61242,7 +61241,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u5F69\u68DA\u5546\u4EBA"
+  m_text: "\u8001\u5E08"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
   m_sharedMaterial: {fileID: 4104053088447671557, guid: 1cc350b1200798946bd71a916c207d8e, type: 2}
@@ -76028,6 +76027,23 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   enableCheatMenu: 1
   interfaceView: {fileID: 72818719}
+  poseMovement: 0
+  poseSettings:
+    sampleRate: 18
+    confidence: 0.55
+    timeout: 0.32
+    calibration: 1.2
+    smoothing: 0.065
+    lift: 0.105
+    minInterval: 0.17
+    maxInterval: 1.1
+    strideHold: 0.58
+    speedScale: 1
+    deadZone: 10
+    fullTurn: 35
+    turnSpeed: 90
+    invertTurn: 0
+  showPoseValues: 0
   player: {fileID: 1668710560}
   le: {fileID: 2127937742}
   mei: {fileID: 37282367}
@@ -76056,9 +76072,9 @@ MonoBehaviour:
   hitRadius: 0.94
   repairSeconds: 60
   required: 3
-  mapEvery: 180
-  firstComfort: 300
-  secondComfort: 600
+  mapEvery: 10
+  firstComfort: 20
+  secondComfort: 30
   mapTolerance: 3.5
   showCompanionZones: 1
   leMapCenter: {x: 6.9, y: 16.1}
@@ -80473,7 +80489,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &2100827952
 RectTransform:
   m_ObjectHideFlags: 0
