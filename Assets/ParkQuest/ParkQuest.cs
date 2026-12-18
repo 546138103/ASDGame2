@@ -139,7 +139,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
 
     void Help()=>Say("探险手册",poseActive
-        ?"正对镜头站稳，肩膀和膝盖都要入镜。左右交替踏步前进，转肩改变方向，回正就停止转向。R 重新校准，F3 恢复键鼠。"
+        ?"左右交替踏步前进，转肩改变方向，回正就停止转向。点击右上角骨架或按 R 重新校准，按 F3 恢复键鼠。"
         :"C 切换视角，第一人称用鼠标环视，WASD 移动，Tab 切换鼠标。F3 开启踏步体感。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
@@ -325,6 +325,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             if(poseCamera!=null)StopPoseCapture(false);
             return;
         }
+        if(mode==Mode.Walk && HandlePoseCalibration())return;
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
@@ -344,8 +345,6 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
-        if(Input.GetKeyDown(KeyCode.F3))poseMovement=!poseMovement;
-        SyncPoseMode();
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
         if(equipped)
         {

@@ -4,7 +4,7 @@ using UnityEngine;
 public sealed partial class ParkQuest
 {
     [Header("体感移动 · 探索时 F3 切换，R 重新校准")]
-    [Tooltip("使用任务输入中的 Camera Index。正对镜头站好，画面需包含肩、髋和膝盖。退出后恢复原来的视角选择。")]
+    [Tooltip("使用任务输入中的 Camera Index。校准时面向镜头，全身入镜。退出后恢复原来的视角选择。")]
     public bool poseMovement;
     public ParkPoseSettings poseSettings=new();
     public bool showPoseValues;
@@ -12,7 +12,10 @@ public sealed partial class ParkQuest
     readonly ParkWebcam webcam=new();
     readonly ParkPoseMotion poseMotion=new();
     ParkPoseCamera poseCamera;
-    bool poseActive;
+    readonly ParkPoseFrame poseFrame=new();
+    ParkPosePanel posePanel;
+    bool poseActive,poseConfirmed;
+    bool Calibrating=>poseActive && !poseConfirmed;
     int poseDevice;
     float previousPitch;
     bool previousCursorFree;
@@ -24,14 +27,53 @@ public sealed partial class ParkQuest
             if(!poseActive)return "体感未开启";
             if(mode!=Mode.Walk || MenuOpen || !Application.isFocused)return "体感暂停";
             if(poseCamera==null)return "体感相机启动中";
+            if(Calibrating)return poseMotion.Calibrated?"站姿已记录，请点击完成校准":
+                poseFrame.Missing(poseSettings.confidence)??"请正对镜头，站稳校准";
             if(!poseMotion.Tracking)return "请让肩膀、髋部和膝盖入镜";
-            if(!poseMotion.Calibrated)return "请正对镜头，站稳校准";
             return poseMotion.Walking ? "踏步前进中    R 校准" : "交替踏步前进，转肩转向    R 校准";
         }
     }
     string PoseHint => showPoseValues && poseMotion.Tracking && poseMotion.Calibrated ? PoseReadings : PoseStatus;
     public string PoseReadings => $"肩 {poseMotion.ShoulderAngle:F1}°   膝 {poseMotion.KneeLift:F2}   置信 {poseMotion.Confidence:F2}";
-    public void CalibratePose()=>poseMotion.ResetCalibration();
+    public void CalibratePose()
+    {
+        poseConfirmed=false;
+        poseMotion.ResetCalibration();
+    }
+
+    void StartPoseCalibration()
+    {
+        if(mode!=Mode.Walk || MenuOpen)return;
+        poseMovement=true;
+        if(poseActive)CalibratePose();
+        else SyncPoseMode();
+    }
+
+    void FinishPoseCalibration()
+    {
+        if(!Calibrating || !poseMotion.Calibrated || mode!=Mode.Walk || MenuOpen)return;
+        poseConfirmed=true;
+        poseMotion.Stop(); // Ignore steps taken while reaching for the button.
+    }
+
+    void ExitPose()
+    {
+        poseMovement=false;
+        SyncPoseMode();
+    }
+
+    bool HandlePoseCalibration()
+    {
+        if(Input.GetKeyDown(KeyCode.F3))poseMovement=!poseMovement;
+        SyncPoseMode();
+        if(poseActive && Input.GetKeyDown(KeyCode.R))CalibratePose();
+        if(!Calibrating)return false;
+        pending=null;
+        if(Input.GetKeyDown(KeyCode.Escape))ExitPose();
+        else if(Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))FinishPoseCalibration();
+        else MoveByPose(0);
+        return true;
+    }
 
     void SyncPoseMode()
     {
@@ -42,7 +84,7 @@ public sealed partial class ParkQuest
         }
         if(poseMovement==poseActive)return;
         poseActive=poseMovement;
-        poseMotion.ResetCalibration();
+        CalibratePose();
         if(poseActive)
         {
             previousPitch=eyePitch;
@@ -63,6 +105,7 @@ public sealed partial class ParkQuest
 
     void StopPoseCapture(bool keepCamera)
     {
+        poseFrame.Clear();
         poseMotion.Stop();
         var session=poseCamera;
         poseCamera=null;
@@ -78,7 +121,6 @@ public sealed partial class ParkQuest
             StopPoseCapture(false);
             return;
         }
-        if(Input.GetKeyDown(KeyCode.R))CalibratePose();
         if(poseCamera!=null && poseDevice!=cameraIndex)
         {
             StopPoseCapture(false);
@@ -92,17 +134,16 @@ public sealed partial class ParkQuest
                 webcam.Open(cameraIndex);
                 poseCamera=new ParkPoseCamera(Time.realtimeSinceStartup);
             }
-            poseCamera.Poll(webcam,poseMotion,poseSettings,Time.realtimeSinceStartup);
+            poseCamera.Poll(webcam,poseMotion,poseSettings,poseFrame,Time.realtimeSinceStartup);
         }
         catch(Exception e)
         {
             Debug.LogWarning("体感移动已暂停，已恢复键鼠。"+e.Message,this);
-            poseMovement=false;
-            SyncPoseMode();
+            ExitPose();
             Note("体感相机不可用，已恢复键鼠。按 F3 重试");
             return;
         }
-        ApplyPoseMotion(dt);
+        if(poseConfirmed)ApplyPoseMotion(dt);
     }
 
     void ApplyPoseMotion(float dt)

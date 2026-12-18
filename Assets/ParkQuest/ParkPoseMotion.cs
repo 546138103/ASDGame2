@@ -28,6 +28,7 @@ public sealed class ParkPoseSettings
 public sealed class ParkPoseMotion
 {
     public bool Calibrated { get; private set; }
+    public float CalibrationProgress { get; private set; }
     public bool Tracking { get; private set; }
     public bool Walking { get; private set; }
     public float ShoulderAngle { get; private set; }
@@ -47,6 +48,7 @@ public sealed class ParkPoseMotion
     public void Stop()
     {
         Tracking=Walking=false;
+        CalibrationProgress=Calibrated?1:0;
         ShoulderAngle=KneeLift=TurnRate=Confidence=0;
         lastLeg=raisedLeg=calibrationCount=0;
     }
@@ -83,6 +85,7 @@ public sealed class ParkPoseMotion
             neutralAngle+=(angle-neutralAngle)/calibrationCount;
             neutralLift+=(lift-neutralLift)/calibrationCount;
             Calibrated=calibrationCount>=4 && time-calibrationStart>=s.calibration;
+            CalibrationProgress=Calibrated ? 1 : Mathf.Clamp((time-calibrationStart)/s.calibration,0,.99f);
             return;
         }
 

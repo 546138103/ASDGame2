@@ -35,13 +35,17 @@ public sealed partial class ParkQuest
         timerNormal=UI["timer"].text.color;
         speakerWidth=UI["speaker"].rect.rect.width;
         UI.EnsureViewButton();
+        posePanel=Instantiate(Resources.Load<ParkPosePanel>("Park/PoseCalibration"),UI.stage,false);
+        posePanel.start.onClick.AddListener(StartPoseCalibration);
+        posePanel.preview.onClick.AddListener(StartPoseCalibration);
+        posePanel.finish.onClick.AddListener(FinishPoseCalibration);
+        posePanel.cancel.onClick.AddListener(ExitPose);
         movementHint=UI["le"].rect.parent.Find("移动说明")?.GetComponent<TMPro.TextMeshProUGUI>();
         if(movementHint)thirdPersonHint=movementHint.text;
         UI.Bind("perspective",()=>
         {
             if(!poseActive){TogglePerspective();return;}
-            poseMovement=false;
-            SyncPoseMode();
+            ExitPose();
         });
         UI.Bind("mic",ToggleMic);
         UI.Bind("yes",()=>Choose(0));UI.Bind("no",()=>Choose(1));
@@ -56,7 +60,11 @@ public sealed partial class ParkQuest
         Canvas.ForceUpdateCanvases();
         UI.refresh=Display;
     }
-    void ReleaseArt(){if(interfaceView)UI.refresh=null;}
+    void ReleaseArt()
+    {
+        if(interfaceView)UI.refresh=null;
+        if(posePanel)Destroy(posePanel.gameObject);
+    }
     void Choose(int i)
     {
         if(mode==Mode.Talk && Time.unscaledTime>=untilChoice)choices[i]?.Invoke();
@@ -65,9 +73,12 @@ public sealed partial class ParkQuest
     void Display()
     {
         if(!this || !isActiveAndEnabled || !interfaceView || who==null)return;
-        UI.Screen(mode switch{ Mode.Talk=>"talk", Mode.Walk=>"walk", Mode.Hunt=>"hunt", Mode.Map=>"map",
+        bool calibrating=mode==Mode.Walk && Calibrating;
+        UI.Screen(mode switch{ Mode.Talk=>"talk", Mode.Walk=>calibrating?"":"walk", Mode.Hunt=>"hunt", Mode.Map=>"map",
             Mode.Fix=>"fix",Mode.Win=>"win",_=>"" },mode==Mode.Talk && !started);
-        bool note=Time.time<toastUntil && !string.IsNullOrEmpty(toast);
+        posePanel.gameObject.SetActive(true);
+        posePanel.Render(mode==Mode.Walk && !MenuOpen,poseActive,poseConfirmed,poseMotion,poseFrame,poseSettings.confidence);
+        bool note=!calibrating && Time.time<toastUntil && !string.IsNullOrEmpty(toast);
         UI.Show("tip",note && mode==Mode.Talk);UI.Show("hint",note && mode==Mode.Fix);
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
@@ -99,7 +110,7 @@ public sealed partial class ParkQuest
                 for(int i=0;i<2;i++)UI[i==0?"tear0":"tear1"].rect.anchoredPosition=new Vector2(5+i*34,-34-Mathf.Repeat(Time.time*72+i*13,28));
             }
         }
-        else if(mode==Mode.Walk)DisplayHud();
+        else if(mode==Mode.Walk && !calibrating)DisplayHud();
         else if(Playing)DisplayTask();
         else if(mode==Mode.Win)UI.Label("result",$"你和小乐、小美一起找到了宝藏！     用时  {Clock}");
     }

@@ -5,7 +5,7 @@ using UnityEngine.UI;
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class ParkShape : MaskableGraphic
 {
-    public enum Kind { Panel, Grass, Screw, Socket, Hand }
+    public enum Kind { Panel, Grass, Screw, Socket, Hand, Pose }
     public Kind kind;
     [Min(0)] public float radius=16;
     [Range(0,8)] public int specimen;
@@ -14,6 +14,21 @@ public sealed class ParkShape : MaskableGraphic
     readonly Vector2[] joints=new Vector2[21];
     static readonly int[] links={0,1,1,2,2,3,3,4,0,5,5,6,6,7,7,8,5,9,9,10,10,11,11,12,9,13,13,14,14,15,15,16,13,17,17,18,18,19,19,20,0,17};
     bool closed;
+    static readonly int[] bodyLinks={
+        11,12, 11,13, 13,15, 12,14, 14,16, 15,17, 15,19, 17,19, 16,18, 16,20, 18,20,
+        11,23, 12,24, 23,24, 23,25, 24,26, 25,27, 26,28, 27,29, 29,31, 27,31, 28,30, 30,32, 28,32
+    };
+    ParkPoseFrame pose;
+    int poseRevision=-1;
+    float poseThreshold;
+    public void TrackPose(ParkPoseFrame frame,float threshold)
+    {
+        if(pose==frame && poseRevision==frame.revision && poseThreshold==threshold)return;
+        pose=frame;
+        poseRevision=frame.revision;
+        poseThreshold=threshold;
+        SetVerticesDirty();
+    }
     public void SetSpecimen(int k)
     {
         if(specimen==k)return;
@@ -75,6 +90,47 @@ public sealed class ParkShape : MaskableGraphic
             for(int i=0;i<links.Length;i+=2)Line(Joint(links[i]),Joint(links[i+1]),3,color);
             foreach(var v in joints)Dot(p+Vector2.Scale(v,new Vector2(r.width,-r.height)),7,accent);
             Dot(p,26,edge);Dot(p,18,closed?accent:Color.white);return;
+        }
+        if(kind==Kind.Pose)
+        {
+            float unit=Mathf.Clamp(r.height/420f,.47f,1.5f);
+            var guide=new Color(color.r,color.g,color.b,.5f);
+            for(int i=0;i<4;i++)
+            {
+                var dir=new Vector2(i<2?1:-1,i%2==0?1:-1);
+                var corner=p-Vector2.Scale(dir,r.size*.5f-Vector2.one*(10*unit));
+                Line(corner,corner+Vector2.right*dir.x*23*unit,3*unit,guide);
+                Line(corner,corner+Vector2.up*dir.y*23*unit,3*unit,guide);
+            }
+            if(pose==null || !pose.visible)return;
+            float height=Mathf.Min(r.height-22*unit,(r.width-22*unit)/pose.aspect);
+            bool Visible(int i)=>pose.points[i].z>=poseThreshold;
+            Vector2 Joint(int i)
+            {
+                var pt=pose.points[i];
+                // Mirror only the preview. Turning uses the original world landmarks.
+                return p+new Vector2((.5f-pt.x)*pose.aspect,.5f-pt.y)*height;
+            }
+            for(int i=0;i<bodyLinks.Length;i+=2)
+            {
+                int a=bodyLinks[i],b=bodyLinks[i+1];
+                if(Visible(a) && Visible(b))Line(Joint(a),Joint(b),unit*(b>=29 || b>=17 && b<=20?3:5),color);
+            }
+            if(Visible(0))
+            {
+                var head=Joint(0);
+                if(Visible(11) && Visible(12))Line(head,(Joint(11)+Joint(12))*.5f,5*unit,color);
+                Dot(head,22*unit,color);Dot(head,14*unit,accent);
+            }
+            for(int i=11;i<=32;i++)
+            {
+                if(i==21 || i==22 || !Visible(i))continue;
+                bool tip=i>=29 || i>=17 && i<=20;
+                var at=Joint(i);
+                if(!tip)Dot(at,15*unit,edge);
+                Dot(at,(tip?6:10)*unit,accent);
+            }
+            return;
         }
         float scale=Mathf.Min(r.width,r.height)/80;
         float d=(40+17*(specimen%3))*scale;

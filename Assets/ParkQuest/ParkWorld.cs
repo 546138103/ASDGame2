@@ -380,9 +380,9 @@ public sealed partial class ParkQuest
         if(poseCamera!=null && mode!=Mode.Walk)StopPoseCapture(false);
         SetEyeView((poseActive || firstPerson) && !finale);
         CaptureLook(!poseActive && InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
-        if(mode!=Mode.Walk)walkBlend=0;
+        if(mode!=Mode.Walk || Calibrating)walkBlend=0;
         if(InFirstPerson)UpdateEyes();
-        if(mode!=Mode.Walk)
+        if(mode!=Mode.Walk || Calibrating)
         {
             inputHeld=false;
             System.Array.Clear(walking,0,walking.Length);
@@ -403,6 +403,7 @@ public sealed partial class ParkQuest
     void OnDisable()
     {
         hands.Dispose();
+        if(posePanel)posePanel.gameObject.SetActive(false);
         StopPoseCapture(false);
         CloseCheatMenu();
         CaptureLook(false);

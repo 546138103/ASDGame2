@@ -46,7 +46,23 @@ static class ParkChecks
         {
             if(!ok)throw new InvalidOperationException("[Park] 体感自检失败 · "+step);
         }
+        var panel=Resources.Load<ParkPosePanel>("Park/PoseCalibration");
+        Check(panel && panel.start && panel.cancel && panel.finish && panel.preview && panel.modal &&
+            panel.largeSlot && panel.miniSlot && panel.progress && panel.skeleton &&
+            panel.skeleton.kind==ParkShape.Kind.Pose && panel.status && panel.percent && panel.empty,"校准面板绑定");
+        var body=new ParkPoseFrame{visible=true};
+        for(int i=0;i<body.points.Length;i++)body.points[i]=new Vector3(.5f,.5f,.95f);
+        Check(body.Missing(settings.confidence)==null,"全身入镜");
+        body.points[27]=default;
+        Check(body.Missing(settings.confidence)!=null,"脚踝缺失");
+        body.Clear();
+        Check(!body.visible && body.Missing(settings.confidence)!=null,"清除骨架");
+        Feed(12,0,0);
+        Check(!motion.Calibrated && motion.CalibrationProgress>0 && motion.CalibrationProgress<1,"站稳进度");
+        motion.Stop();
+        Check(motion.CalibrationProgress==0,"中断后重新计时");
         Feed(30,0,0);
+        Check(motion.CalibrationProgress==1,"校准就绪");
         Feed(8,6,.04f);
         Check(motion.Calibrated && !motion.Walking && motion.TurnRate==0,"站立与死区");
         Feed(16,0,.23f);
