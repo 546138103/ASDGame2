@@ -76,7 +76,7 @@ public sealed partial class ParkQuest
     }
     void Choose(int i)
     {
-        if(mode==Mode.Talk && !InComfort && Time.unscaledTime>=untilChoice)choices[i]?.Invoke();
+        if(mode==Mode.Talk && !introShowing && !listening && !InComfort && Time.unscaledTime>=untilChoice)choices[i]?.Invoke();
     }
     // Refresh before the normal Canvas rebuild, after movement and UI events.
     void Display()
@@ -96,25 +96,26 @@ public sealed partial class ParkQuest
         bool sad=Crying;
         UI.Show("tears",sad);
         bool voiceTalking=listening && !calibrating;
-        if(voiceTalking)
+        bool thinking=thought!=null && !calibrating && !voiceTalking;
+        if(voiceTalking || thinking)
         {
             UI.Show("talk",true);UI.Show("hud",false);
-            UI.Show("mic",true);
+            UI.Show("mic",!introShowing);
         }
-        if(mode==Mode.Talk || voiceTalking)
+        if(mode==Mode.Talk || voiceTalking || thinking)
         {
-            bool buttons=!introShowing && !voiceTalking && !InComfort;
+            bool buttons=!thinking && !voiceTalking && !InComfort;
             UI.Show("yes",buttons);
             UI.Show("no",buttons && choices[1]!=null);
             if(talkHint)talkHint.text=voiceTalking?
-                (afterReply==AfterReply.Hunt?"正在准备捉蟋蟀…":call.Status):introShowing?"移动即可出发":originalTalkHint;
+                (afterReply==AfterReply.Hunt?"正在准备捉蟋蟀…":call.Status):thinking?(introShowing?"移动即可出发":""):originalTalkHint;
             if(InComfort && talkHint)talkHint.text=rounds>=ComfortGoal?"谢谢你的陪伴，准备出发":
                 voiceTalking?call.Status:armed?"正在连接小美…":"按 V 开启语音，继续安慰小美";
-            UI.Label("body",voiceTalking?call.Caption:speech);
+            UI.Label("body",thinking?thought:voiceTalking?call.Caption:speech);
             if(buttons)UI.Label("yes",responses[0]);
             if(buttons && choices[1]!=null)UI.Label("no",responses[1]);
             var name=UI["speaker"];
-            string speaker=InComfort?$"小美  /  陪伴 {rounds} / {ComfortGoal}":voiceTalking?ParkShopDialogue.Name(activeRole):who;
+            string speaker=thinking?"我的心声":InComfort?$"小美  /  陪伴 {rounds} / {ComfortGoal}":voiceTalking?ParkShopDialogue.Name(activeRole):who;
             if(name.text.text!=speaker)
             {
                 name.text.text=speaker;

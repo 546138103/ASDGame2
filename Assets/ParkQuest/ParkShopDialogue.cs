@@ -212,7 +212,8 @@ internal sealed class NpcTurns
         if(role==Role.Le && Has("帮我修","一起修","请你修","帮忙修","来修吧"))act(Intent.Repair);
         else if(role==Role.Le && !Has("别打开","不要打开","不用看","不看","别看") &&
             Has("帮我看图","一起看图","看看寻宝图","打开寻宝图","打开地图","打开一下地图","看看地图","帮我定位","确定位置","确认位置","我们现在在哪"))act(Intent.Map);
-        else if((role==Role.Le || role==Role.Mei) && Has("一起搬","帮我搬","一起抬","帮我抬"))act(Intent.Lift);
+        else if((role==Role.Le || role==Role.Mei) && !Has("别抬","别搬","不用搬","不要搬","不搬","不抬","不用抬") &&
+            Has("一起搬","帮我搬","一起抬","帮我抬","一起推石头","帮我推石头","帮忙搬","来搬石头"))act(Intent.Lift);
     }
 
     public string Answer(JArray calls)

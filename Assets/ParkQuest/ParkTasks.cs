@@ -14,6 +14,7 @@ public sealed partial class ParkQuest
     bool lastGrip,handDrag,correct,review;
     void Begin(Mode game)
     {
+        ClearThought();
         StopVoice();
         mode=game;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
@@ -62,9 +63,6 @@ public sealed partial class ParkQuest
         {
             if(Time.unscaledTime>=answerTime)
             {
-                review=false;
-                nextMap=sinceGear+mapEvery;
-                if(LeMapZone.Contains(Pos))leMapTriggered=true;
                 ReturnToPark(true);
             }
             return;

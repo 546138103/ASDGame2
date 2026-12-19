@@ -5,6 +5,19 @@ using UnityEngine.SceneManagement;
 using System.Linq;
 using System.Collections.Generic;
 
+// Assets/Music/TTS is outside Resources. Bake the matching clips into the player
+// without touching the saved scene or requiring manual Inspector assignments.
+sealed class ParkThoughtAudioBuild : UnityEditor.Build.IProcessSceneWithReport
+{
+    public int callbackOrder=>0;
+    public void OnProcessScene(Scene scene,UnityEditor.Build.Reporting.BuildReport report)
+    {
+        if(report==null)return;
+        foreach(var root in scene.GetRootGameObjects())
+            foreach(var quest in root.GetComponentsInChildren<ParkQuest>(true))quest.CollectThoughtAudio();
+    }
+}
+
 static class ParkSetup
 {
     [MenuItem("Park Quest/绑定商人与标签挂点")]

@@ -113,7 +113,8 @@ public sealed partial class ParkQuest
         finally { if(!keepCamera)webcam.Dispose(); }
     }
 
-    void MoveByPose(float dt)
+    int posePollFrame=-1;
+    void MoveByPose(float dt,bool sampleOnly=false)
     {
         if(!Application.isFocused || !InFirstPerson)
         {
@@ -133,7 +134,11 @@ public sealed partial class ParkQuest
                 webcam.Open(cameraIndex);
                 poseCamera=new ParkPoseCamera(Time.realtimeSinceStartup);
             }
-            poseCamera.Poll(webcam,poseMotion,poseSettings,poseFrame,Time.realtimeSinceStartup);
+            if(posePollFrame!=Time.frameCount)
+            {
+                posePollFrame=Time.frameCount;
+                poseCamera.Poll(webcam,poseMotion,poseSettings,poseFrame,Time.realtimeSinceStartup);
+            }
         }
         catch(Exception e)
         {
@@ -142,7 +147,7 @@ public sealed partial class ParkQuest
             Note("体感相机不可用，已恢复键鼠。按 F3 重试");
             return;
         }
-        if(poseConfirmed)ApplyPoseMotion(dt);
+        if(poseConfirmed && !sampleOnly)ApplyPoseMotion(dt);
     }
 
     void ApplyPoseMotion(float dt)

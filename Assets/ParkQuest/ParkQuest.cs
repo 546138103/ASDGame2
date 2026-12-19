@@ -134,15 +134,82 @@ public sealed partial class ParkQuest : MonoBehaviour
         PrepareWorld();
         PrepareArt();
         armed=voiceOnStart;
+#if UNITY_EDITOR
+        CollectThoughtAudio();
+#endif
         Intro();
     }
 
+    const string IntroThought="老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。";
+    const string FaultThought="呀，探测仪怎么不亮了？是不是坏了？";
+    const string StoneThought="呀，石头太重我搬不动";
+    [Min(1),InspectorName("心声最短显示时间（秒）")] public float thoughtSeconds=3.5f;
+    [SerializeField,HideInInspector] AudioClip[] thoughtClips;
+    string thought;
+    float thoughtRemaining;
+
+    static string ThoughtKey(string text)=>new string(Array.FindAll(text.ToCharArray(),
+        c=>!char.IsWhiteSpace(c) && !char.IsPunctuation(c)));
+
+#if UNITY_EDITOR
+    // Called in Play Mode and on the build's scene copy. No generated manifest or Resources copy.
+    public void CollectThoughtAudio()
+    {
+        const string folder="Assets/Music/TTS";
+        var clips=new List<AudioClip>();
+        if(UnityEditor.AssetDatabase.IsValidFolder(folder))
+        {
+            foreach(var id in UnityEditor.AssetDatabase.FindAssets("t:AudioClip",new[]{folder}))
+            {
+                string path=UnityEditor.AssetDatabase.GUIDToAssetPath(id);
+                string key=ThoughtKey(System.IO.Path.GetFileNameWithoutExtension(path));
+                if(key!=ThoughtKey(IntroThought) && key!=ThoughtKey(FaultThought) && key!=ThoughtKey(StoneThought))continue;
+                var clip=UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(path);
+                if(clip)clips.Add(clip);
+            }
+        }
+        thoughtClips=clips.ToArray();
+    }
+#endif
+
     void Intro()
     {
-        Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
-            "一起出发",StartExploring,null,null,"intro");
+        Say("我的心声",IntroThought,null,null);
         introShowing=true;
-        introRemaining=Mathf.Max(1,introSeconds);
+        Thought(IntroThought);
+    }
+
+    void Thought(string line)
+    {
+        StopMapAudio();
+        thought=line;
+        thoughtRemaining=Mathf.Max(1,introShowing?introSeconds:thoughtSeconds);
+        if(!readAloud || thoughtClips==null)return;
+        var clip=Array.Find(thoughtClips,c=>c && c.name==line);
+        if(!clip)clip=Array.Find(thoughtClips,c=>c && ThoughtKey(c.name)==ThoughtKey(line));
+        if(!clip)return;
+        voice.clip=clip;
+        voice.Play();
+        thoughtRemaining=Mathf.Max(thoughtRemaining,clip.length+.15f);
+    }
+
+    void ClearThought()
+    {
+        if(thought==null)return;
+        thought=null;
+        StopMapAudio();
+    }
+
+    void TickThought(float delta,bool skip)
+    {
+        if(thought==null)return;
+        thoughtRemaining-=Mathf.Min(delta,.1f);
+        if(!skip && thoughtRemaining>0)return;
+        ClearThought();
+        if(!introShowing)return;
+        introShowing=false;
+        started=true;
+        Walk();
     }
 
     void Help()=>Say("探险手册",poseActive
@@ -151,6 +218,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
+        ClearThought();
         introShowing=false;
         inComfort=false;
         StopVoice();
@@ -164,13 +232,28 @@ public sealed partial class ParkQuest : MonoBehaviour
         Speak(clip);
     }
 
+    float resumeEventsAt;
     void Walk()=>ReturnToPark(false);
     void ReturnToPark(bool continueMapAudio)
     {
+        bool finishedTask=InComfort || mode==Mode.Map;
+        if(mode==Mode.Map)
+        {
+            review=false;
+            nextMap=sinceGear+mapEvery;
+            if(LeMapZone.Contains(Pos))leMapTriggered=true;
+        }
+        if(InComfort && MeiCryZone.Contains(Pos))meiCryTriggered=true;
+        if(finishedTask)resumeEventsAt=Time.unscaledTime+6f;
+        ClearThought();
+        introShowing=false;
         inComfort=false;
         StopVoice();
         if(Playing) { hands.Close(poseActive && poseMovement); if(!continueMapAudio)StopMapAudio(); }
         mode=Mode.Walk;
+        who=speech="";
+        refreshCoinDialog=null;
+        Array.Clear(choices,0,choices.Length);
         toastUntil=0;
         if(!continueMapAudio)Speak(null);
     }
@@ -300,7 +383,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(!repaired && d<=faultRadius)
         {
             broken=true;lit=false;
-            Say("我的心声","呀，探测仪怎么不亮了？是不是坏了？","想想办法",Walk,null,null,"break");
+            Thought(FaultThought);
             return;
         }
         if(repaired && d<=hitRadius)
@@ -321,7 +404,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(lit)
         {
             heavy=true;
-            Say("我的心声","呀，石头好重！我一个人搬不动。得请小美和小乐一起来。","叫上伙伴",Walk,null,null,"heavy");
+            Thought(StoneThought);
         }
         else
         {
@@ -332,6 +415,17 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
     }
 
+    bool CanWalkAway=>!Crying && !introShowing && (listening || mode==Mode.Talk);
+
+    void WalkAway()
+    {
+        if(!CanWalkAway)return;
+        started=true;
+        // Movement can skip the farewell, but cannot cancel an accepted task.
+        if(afterReply!=AfterReply.None && afterReply!=AfterReply.Walk)FinishAction();
+        else Walk();
+    }
+
     void Update()
     {
         if(HandleCheatMenu())
@@ -340,25 +434,38 @@ public sealed partial class ParkQuest : MonoBehaviour
             if(poseCamera!=null)StopPoseCapture(false);
             return;
         }
-        if(introShowing && TickIntro(Time.unscaledDeltaTime,MoveRequested() || Input.GetKeyDown(KeyCode.V) ||
-            Input.GetKeyDown(KeyCode.F3) || Input.GetKeyDown(KeyCode.E)))
+        TickThought(Time.unscaledDeltaTime,introShowing && (MoveRequested() || Input.GetKeyDown(KeyCode.V) ||
+            Input.GetKeyDown(KeyCode.F3) || Input.GetKeyDown(KeyCode.E)));
+        if(introShowing)
         {
-            if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
+            if(Input.GetKeyDown(KeyCode.F1))Help();
+            return;
         }
         if(mode==Mode.Walk && HandlePoseCalibration()){StopVoice();return;}
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
+        if(CanWalkAway)
+        {
+            if(poseActive && poseConfirmed)MoveByPose(0,true);
+            if(MoveRequested() || (poseActive && poseMotion.Walking))WalkAway();
+        }
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
         if(started && mode!=Mode.Win && mode!=Mode.Reveal)
         {
             elapsed+=Time.deltaTime;
-            if(equipped && !InComfort) sinceGear+=Time.deltaTime;
+            if(equipped && mode==Mode.Walk && !listening)sinceGear+=Time.deltaTime;
         }
         if(listening)
         {
             if(Input.GetKeyDown(KeyCode.Escape)){ToggleMic();return;}
             if(Input.GetKeyDown(KeyCode.E))
             {
+                if(AtStone && CanWalkAway && afterReply==AfterReply.None)
+                {
+                    WalkAway();
+                    Interact();
+                    return;
+                }
                 ToggleMic();
                 if(mode==Mode.Walk)Interact();
                 return;
@@ -368,12 +475,7 @@ public sealed partial class ParkQuest : MonoBehaviour
                 if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
                 if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
             }
-            if(mode==Mode.Walk && activeRole!=ParkShopDialogue.Role.Le && activeRole!=ParkShopDialogue.Role.Mei)
-            {
-                if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
-                MoveTeam();
-                if(CurrentRole!=activeRole)ReturnToStandby();
-            }
+            if(mode==Mode.Walk && InFirstPerson && !poseActive)LookAround();
             return;
         }
         if(mode==Mode.Talk)
@@ -386,7 +488,8 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
-        if(equipped)
+        bool allowEvents=Time.unscaledTime>=resumeEventsAt && thought==null && !lit;
+        if(equipped && allowEvents)
         {
             if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}
             if(sinceGear>=nextMap)
@@ -401,7 +504,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(Input.GetKeyDown(KeyCode.E)){Interact();return;}
         if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         MoveTeam();
-        if(TryCompanionZone())return;
+        if(allowEvents && TryCompanionZone())return;
         Sense();
     }
 

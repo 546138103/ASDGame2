@@ -59,8 +59,8 @@ public sealed partial class ParkQuest
         public void Pose(float walk,bool sad,bool lift)
         {
             if(!head||!hips)return;
-            head.localRotation=nod*Quaternion.Euler(sad?21+4*Mathf.Sin(Time.time*10):2*Mathf.Sin(Time.time*2),0,sad?8:0);
-            hips.localPosition=rest+hips.parent.InverseTransformVector(Vector3.up*(.043f*Mathf.Abs(walk)+.009f*Mathf.Sin(Time.time*3)));
+            head.localRotation=sad?nod*Quaternion.Euler(21+4*Mathf.Sin(Time.time*10),0,8):nod;
+            hips.localPosition=rest+hips.parent.InverseTransformVector(Vector3.up*(.043f*Mathf.Abs(walk)));
             for(int i=0;i<2;i++)
             {
                 var arm=arms[i];var leg=legs[i];
@@ -378,16 +378,16 @@ public sealed partial class ParkQuest
     {
         if(party==null || MenuOpen)return;
         bool finale=mode==Mode.Reveal || mode==Mode.Win;
-        if(poseCamera!=null && mode!=Mode.Walk)StopPoseCapture(false);
+        if(poseCamera!=null && mode!=Mode.Walk && !CanWalkAway)StopPoseCapture(false);
         SetEyeView((poseActive || firstPerson) && !finale);
         CaptureLook(!poseActive && InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
-        if(mode!=Mode.Walk || Calibrating)walkBlend=0;
-        if(InFirstPerson)UpdateEyes();
-        if(mode!=Mode.Walk || Calibrating)
+        if(mode!=Mode.Walk || Calibrating || listening)
         {
+            walkBlend=0;
             inputHeld=false;
             System.Array.Clear(walking,0,walking.Length);
         }
+        if(InFirstPerson)UpdateEyes();
         if(!walking[0])idleTime+=Time.deltaTime;
         // The anchor is independent of all three character transforms, so idle
         // turns never spin the follow camera back around the squad.
@@ -425,7 +425,7 @@ public sealed partial class ParkQuest
                 var a=party[i].root;
                 var toView=view.transform.position-a.position;
                 toView.y=0;
-                if(toView.sqrMagnitude>.0001f)
+                if(toView.sqrMagnitude>.0001f && Vector3.Angle(a.forward,toView)>.1f)
                     a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(toView),idleTurnSpeed*Time.deltaTime);
             }
         }

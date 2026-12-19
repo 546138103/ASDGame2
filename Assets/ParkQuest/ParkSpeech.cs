@@ -9,7 +9,15 @@ public sealed partial class ParkQuest
     float actionRequestedAt;
     bool confirmingPurchase;
     bool Crying=>InComfort && rounds<ComfortGoal;
-    bool NeedsTeam=>heavy && lit && repaired && Distance<=hitRadius;
+    bool AtStone=>lit && repaired && Distance<=hitRadius;
+    bool NeedsTeam=>heavy && AtStone;
+
+    void QueueAction(AfterReply action)
+    {
+        afterReply=action;
+        actionRequestedAt=Time.realtimeSinceStartup;
+        if(call!=null)call.FinishingAction=true;
+    }
 
     // Only facts and outcomes go back to the model. Ordinary conversation needs no tool.
     object VoiceAction(Intent intent)
@@ -19,9 +27,7 @@ public sealed partial class ParkQuest
         if(intent==Intent.Leave)
         {
             if(Crying)return new {仍然难过=true,需要陪伴=true};
-            afterReply=AfterReply.Walk;
-            actionRequestedAt=Time.realtimeSinceStartup;
-            if(call!=null)call.FinishingAction=true;
+            QueueAction(AfterReply.Walk);
             return new {结束对话=true};
         }
         if(activeRole==Role.Explorer)
@@ -37,9 +43,7 @@ public sealed partial class ParkQuest
                 if(intent==Intent.Confirm && requested && coins>=price)
                 {
                     BuyEquipment();
-                    afterReply=AfterReply.Walk;
-                    actionRequestedAt=Time.realtimeSinceStartup;
-                    if(call!=null)call.FinishingAction=true;
+                    QueueAction(AfterReply.Walk);
                 }
             }
             return new {仅出售=ParkShopDialogue.Equipment,整套售价=price,寻宝币余额=coins,还差=equipped?0:Mathf.Max(0,price-coins),
@@ -51,9 +55,7 @@ public sealed partial class ParkQuest
             if(intent==Intent.Hunt)
             {
                 offer=true;
-                afterReply=AfterReply.Hunt;
-                actionRequestedAt=Time.realtimeSinceStartup;
-                if(call!=null)call.FinishingAction=true;
+                QueueAction(AfterReply.Hunt);
             }
             return new {每只寻宝币=1,寻宝币余额=coins,装备还差=equipped?0:Mathf.Max(0,price-coins),
                 上轮已结算只数=lastCatch,即将开始捉蟋蟀=afterReply==AfterReply.Hunt};
@@ -61,30 +63,27 @@ public sealed partial class ParkQuest
         bool leSpeaking=activeRole==Role.Le;
         if(leSpeaking && intent==Intent.Map && equipped)
         {
-            afterReply=AfterReply.Map;
-            actionRequestedAt=Time.realtimeSinceStartup;
-            if(call!=null)call.FinishingAction=true;
+            QueueAction(AfterReply.Map);
         }
-        if(leSpeaking && intent==Intent.Repair && broken)afterReply=AfterReply.Repair;
+        if(leSpeaking && intent==Intent.Repair && broken)QueueAction(AfterReply.Repair);
         if(!leSpeaking && intent==Intent.Comfort && Crying)
         {
             rounds++;
             if(rounds>=ComfortGoal)
             {
-                afterReply=AfterReply.Walk;
-                actionRequestedAt=Time.realtimeSinceStartup;
-                if(call!=null)call.FinishingAction=true;
+                QueueAction(AfterReply.Walk);
             }
         }
-        if(intent==Intent.Lift && NeedsTeam && !Crying)
+        if(intent==Intent.Lift && AtStone && !Crying)
         {
+            heavy=true;
             if(leSpeaking)askedLe=true;else askedMei=true;
-            afterReply=AfterReply.Lift;
+            QueueAction(AfterReply.Lift);
         }
         if(leSpeaking)return new {有寻宝图=equipped,即将看图=afterReply==AfterReply.Map,
             探测仪损坏=broken,即将修理=afterReply==AfterReply.Repair,需要螺丝=required,
-            需要搬石头=NeedsTeam,已答应帮忙=askedLe,小美已答应=askedMei};
-        return new {正在哭泣=Crying,安慰进度=rounds,安慰目标=ComfortGoal,需要搬石头=NeedsTeam,
+            需要搬石头=AtStone,已答应帮忙=askedLe,小美已答应=askedMei};
+        return new {正在哭泣=Crying,安慰进度=rounds,安慰目标=ComfortGoal,需要搬石头=AtStone,
             已答应帮忙=askedMei,小乐已答应=askedLe};
     }
 
@@ -94,13 +93,12 @@ public sealed partial class ParkQuest
         coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
     }
 
-    // A confirmed hunt should still launch if the service omits the final audio event.
+    // A missing final audio event must not lock a completed task or invitation.
     bool TryFinishVoiceAction()
     {
         if(afterReply==AfterReply.None)return false;
         if(!call.ReplyFinished && call.Failure==null)
         {
-            if(afterReply!=AfterReply.Hunt && afterReply!=AfterReply.Walk && afterReply!=AfterReply.Map)return false;
             float elapsed=Time.realtimeSinceStartup-actionRequestedAt;
             if(elapsed<4 || (elapsed<(InComfort?8:15) && !call.WaitingForActionAudio))return false;
         }
@@ -112,12 +110,13 @@ public sealed partial class ParkQuest
     void FinishAction()
     {
         var action=afterReply;
-        if(action==AfterReply.Walk && call!=null && call.Failure==null && armed)
+        // Keep listening for the other child's name without reopening the microphone.
+        bool waitingForPartner=action==AfterReply.Lift && !(askedLe && askedMei);
+        if((waitingForPartner || action==AfterReply.Walk) && !InComfort && call!=null && call.Failure==null && armed)
         {
             ReturnToStandby();
             return;
         }
-        StopVoice();
         Walk();
         switch(action)
         {

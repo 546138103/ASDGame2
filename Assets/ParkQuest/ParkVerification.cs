@@ -15,7 +15,13 @@ public sealed partial class ParkQuest
         Check(!!hopper && !!atlas && !!chest && !!stone,"art");
         Check(party.All(a=>a.height>.5f),"rig");
         Debug.Log("[Park] heights "+string.Join(", ",party.Select(a=>a.height))+" chest="+chest.GetComponentInChildren<MeshRenderer>(true).bounds);
-        Yes();player.position=World(ShopPoint);Interact();Yes();Yes();Yes();Yes();
+        if(introShowing)
+        {
+            Check(thought==IntroThought,"opening thought");
+            TickThought(0,true);
+        }
+        Check(started && mode==Mode.Walk,"opening closes");
+        player.position=World(ShopPoint);Interact();Yes();Yes();Yes();Yes();
         Check(!equipped && offer && coins==0 && mode==Mode.Walk,"price gate");
         player.position=World(TraderPoint);
         Interact();Yes();Yes();
@@ -36,7 +42,8 @@ public sealed partial class ParkQuest
         player.position=World(start);
         Begin(Mode.Map);Grab(MapPoint(treasure));Check(!correct,"wrong pin");
         Grab(MapPoint(Pos));Check(!correct,"no second choice");
-        answerTime=0;PlayFrame();Check(mode==Mode.Walk,"wrong pin closes map");
+        answerTime=0;PlayFrame();Display();
+        Check(mode==Mode.Walk && !review && !listening && !UI["talk"].rect.gameObject.activeSelf,"wrong pin closes map");
         Begin(Mode.Map);Grab(MapPoint(Pos));Check(correct && Direction==3,"map bearing");
         answerTime=0;PlayFrame();Check(mode==Mode.Walk,"correct pin closes map");
         player.position=World(meiCryCenter);
@@ -44,7 +51,10 @@ public sealed partial class ParkQuest
         VerifyComfortTurns();
         Check(!TryCompanionZone(),"Mei comfort zone once");
         player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,faultRadius,.75f));Sense();
-        Check(broken && !lit && !repaired,"fault");Yes();Friend(true);Yes();
+        Check(broken && !lit && !repaired && thought==FaultThought,"fault");
+        thoughtRemaining=.01f;TickThought(.02f,false);
+        Check(thought==null && mode==Mode.Walk,"thought expires without input");
+        Friend(true);Yes();
         Check(mode==Mode.Fix,"repair");
         LeaveTask();Yes();
         for(int i=0;i<required;i++)
@@ -57,7 +67,10 @@ public sealed partial class ParkQuest
         Check(!broken && repaired,"fixed");Yes();
         player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,hitRadius,.5f));
         Sense();Check(lit,"steady");
-        Interact();Yes();Friend(true);Yes();Check(askedLe && !askedMei && mode!=Mode.Reveal,"one friend");
+        Interact();Check(thought==StoneThought && mode==Mode.Walk,"stone thought");
+        Friend(true);Check(thought==null && CanWalkAway,"interrupt thought");WalkAway();
+        Check(mode==Mode.Walk && !askedLe,"movement closes dialogue");
+        Friend(true);Yes();Check(askedLe && !askedMei && mode!=Mode.Reveal,"one friend");
         Yes();Friend(false);Yes();
         Check(mode==Mode.Reveal,"collaboration");
         Debug.Log("[Park] PASS purchase, repeat, map, comfort, fault, repair, treasure");
@@ -67,6 +80,8 @@ public sealed partial class ParkQuest
         activeRole=Role.Mei;
         var turns=new NpcTurns(Role.Mei,VoiceAction,true);
         turns.Begin("a","别难过，我会陪着你");turns.FinishDirectReply();
+        WalkAway();
+        if(!Crying)throw new InvalidOperationException("comfort skipped");
         if(rounds!=0)throw new InvalidOperationException("local comfort verdict");
         for(int i=0;i<=ComfortGoal;i++)
         {
@@ -78,7 +93,11 @@ public sealed partial class ParkQuest
                 throw new InvalidOperationException("comfort verdict or duplicate");
         }
         if(afterReply!=AfterReply.Walk)throw new InvalidOperationException("comfort completion");
+        if(!CanWalkAway)throw new InvalidOperationException("movement still locked");
         FinishAction();
+        Display();
+        if(mode!=Mode.Walk || InComfort || listening || UI["talk"].rect.gameObject.activeSelf)
+            throw new InvalidOperationException("comfort dialogue still open");
     }
     static void VerifyDialogueTools()
     {
