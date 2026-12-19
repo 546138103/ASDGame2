@@ -132,7 +132,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         ping=Chime(780,false); ding=Chime(880,true);
         PrepareWorld();
         PrepareArt();
-        armed=merchantRtc && autoMerchantMic;
+        armed=autoMerchantMic;
         Intro();
     }
 
@@ -364,6 +364,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(shopCall!=null)
         {
             if(Input.GetKeyDown(KeyCode.Escape)){ToggleMerchant();return;}
+            if(Input.GetKeyDown(KeyCode.E)){ToggleMerchant();Shop();return;}
             MoveTeam();
             if(!AtShop)EndShopCall();
             return;

@@ -9,17 +9,35 @@ public sealed partial class ParkQuest
     string pending;
     void ToggleMic()
     {
-        if(merchantRtc && (mode==Mode.Walk || introShowing)){ToggleMerchant();return;}
         if(listening){StopVoice();return;}
+        if(mode==Mode.Talk && who.StartsWith("装备店"))
+        {
+            Walk();
+            armed=false;
+        }
+        if(mode==Mode.Walk || introShowing){ToggleMerchant();return;}
         try
         {
             string key=DoubaoRealtime.Key;
             if(string.IsNullOrWhiteSpace(key)){Note("请先配置豆包语音 API Key");return;}
             if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
             StopMapAudio();
-            cloud=new DoubaoRealtime(streamOutput,key,Context());
+            cloud=new DoubaoRealtime(streamOutput,key,Context(),SpeakerVoice());
         }
         catch(Exception){StopVoice();Note("无法连接豆包语音");}
+    }
+    string SpeakerVoice()
+    {
+        if(mode==Mode.Talk)
+        {
+            if(who.StartsWith("小美"))return meiVoice;
+            if(who.StartsWith("小乐"))return leVoice;
+            if(who.StartsWith("彩棚"))return traderVoice;
+            if(who.StartsWith("装备"))return merchantVoice;
+            return teacherVoice;
+        }
+        if(NearbyMerchant==traderMerchant)return traderVoice;
+        return leVoice;
     }
     string Context()
     {
@@ -35,10 +53,17 @@ public sealed partial class ParkQuest
     void PumpVoice()
     {
         if(!listening)return;
-        if(mode==Mode.Reveal || mode==Mode.Win){StopVoice();return;}
+        if(!Application.isFocused || mode==Mode.Reveal || mode==Mode.Win){StopVoice();return;}
         try
         {
-            string text=cloud.Tick(Context(),Playing);
+            if(AtShop)
+            {
+                StopVoice();
+                armed=true;
+                waitForExit=false;
+                return;
+            }
+            string text=cloud.Tick(Context(),SpeakerVoice(),Playing);
             if(cloud.Failure!=null){Note(cloud.Failure);StopVoice();return;}
             if(string.IsNullOrEmpty(text))return;
             if(mode==Mode.Talk){pending=text;return;}

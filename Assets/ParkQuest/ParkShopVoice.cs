@@ -3,16 +3,22 @@ using UnityEngine;
 
 public sealed partial class ParkQuest
 {
-    [Header("装备店 · RTC 模块化对话（Windows 编辑器）")]
-    [Tooltip("进入探索后按 V 启用。离开交互范围后关闭通话。")]
-    public bool merchantRtc=true;
-    [Tooltip("勾选后进入商人范围会直接打开麦克风，并可能产生云端费用。")]
+    [Header("豆包 3.0 · 实时语音")]
+    [Tooltip("进入装备店范围自动使用麦克风，可能产生云端费用。关闭时按 V 开启。")]
     public bool autoMerchantMic;
-    public string merchantModel="doubao-seed-2-1-turbo-260628";
+    [Tooltip("装备商人 · 可在对话中修改音色 ID。")]
     public string merchantVoice="zh_female_vv_uranus_bigtts";
+    [Tooltip("彩棚商人")]
+    public string traderVoice="zh_male_m191_uranus_bigtts";
+    [Tooltip("小乐")]
+    public string leVoice="zh_male_naiqimengwa_uranus_bigtts";
+    [Tooltip("小美")]
+    public string meiVoice="zh_female_tuanzi_uranus_bigtts";
+    [Tooltip("老师")]
+    public string teacherVoice="zh_female_xiaohe_uranus_bigtts";
     [Min(1)] public float introSeconds=6;
     readonly ParkShopDialogue shopStory=new();
-    ParkMerchantRtc shopCall;
+    DoubaoRealtime shopCall;
     bool armed,waitForExit,introShowing;
     float farewellUntil,introRemaining;
     bool AtShop=>mode==Mode.Walk && !Calibrating && NearbyMerchant==shopMerchant;
@@ -68,17 +74,17 @@ public sealed partial class ParkQuest
         waitForExit=false;
         if(!armed){EndShopCall();Note("商人语音已关闭");return;}
         StopVoice();
-        if(!ParkMerchantRtc.Configured)
+        if(string.IsNullOrEmpty(DoubaoRealtime.Key))
         {
             armed=false;
-            Note("未配置 RTC，按 E 使用本地对话");
+            Note("未配置豆包语音密钥，按 E 使用本地对话");
         }
         else if(!AtShop)Note("商人语音已开启，靠近装备店即可交谈");
     }
 
     void PumpMerchant()
     {
-        if(!AtShop || !merchantRtc || !armed || !Application.isFocused)
+        if(!AtShop || !armed || !Application.isFocused)
         {
             if(mode==Mode.Walk && NearbyMerchant!=shopMerchant)waitForExit=false;
             EndShopCall();
@@ -97,14 +103,15 @@ public sealed partial class ParkQuest
             {
                 StopVoice();StopMapAudio();
                 shopStory.ResetVisit();
-                shopCall=new ParkMerchantRtc(ShopTurn,equipped?"又见面啦，装备还好用吗？":ParkShopDialogue.Greeting);
-                shopCall.Open(merchantModel,merchantVoice);
+                if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
+                shopCall=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,ParkShopDialogue.Instructions,
+                    merchantVoice,ShopTurn,equipped?"又见面啦，装备还好用吗？":ParkShopDialogue.Greeting);
             }
-            shopCall.Tick();
-            if(shopCall.Error==null)return;
-            Note(shopCall.Error+"，按 E 使用本地对话");
+            shopCall.Tick(ParkShopDialogue.Instructions,merchantVoice);
+            if(shopCall.Failure==null)return;
+            Note(shopCall.Failure+"，按 E 使用本地对话");
         }
-        catch(Exception e){Note("语音启动失败，按 E 使用本地对话");Debug.LogWarning("RTC "+e.GetType().Name);}
+        catch(Exception e){Note("语音启动失败，按 E 使用本地对话");Debug.LogWarning("豆包语音 "+e.GetType().Name);}
         armed=false;
         EndShopCall();
     }

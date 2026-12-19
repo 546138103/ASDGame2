@@ -87,27 +87,27 @@ public sealed partial class ParkQuest
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
         if(introShowing)UI.Show("mic",false);
-        UI.Label("mic",merchantRtc && mode==Mode.Walk?(armed?"关闭语音 V":"商人语音 V"):
+        UI.Label("mic",!listening && mode==Mode.Walk?(armed?"关闭语音 V":"商人语音 V"):
             listening?(cloud.Connected?"关闭语音 V":"连接中 V"):"豆包语音 V");
         bool sad=mode==Mode.Talk && who.StartsWith("小美  /");
         UI.Show("tears",sad);
-        bool rtc=shopCall!=null && mode==Mode.Walk && !calibrating;
-        if(rtc)
+        bool shopTalking=shopCall!=null && mode==Mode.Walk && !calibrating;
+        if(shopTalking)
         {
             UI.Show("talk",true);UI.Show("hud",false);
             UI.Show("mic",true);
         }
-        if(mode==Mode.Talk || rtc)
+        if(mode==Mode.Talk || shopTalking)
         {
-            bool buttons=!introShowing && !rtc;
+            bool buttons=!introShowing && !shopTalking;
             UI.Show("yes",buttons);
             UI.Show("no",buttons && choices[1]!=null);
-            if(talkHint)talkHint.text=rtc?shopCall.Status:introShowing?"移动即可出发":originalTalkHint;
-            UI.Label("body",rtc?shopCall.Caption:speech);
+            if(talkHint)talkHint.text=shopTalking?shopCall.Status:introShowing?"移动即可出发":originalTalkHint;
+            UI.Label("body",shopTalking?shopCall.Caption:speech);
             if(buttons)UI.Label("yes",responses[0]);
             if(buttons && choices[1]!=null)UI.Label("no",responses[1]);
             var name=UI["speaker"];
-            string speaker=rtc?"装备商人":who;
+            string speaker=shopTalking?"装备商人":who;
             if(name.text.text!=speaker)
             {
                 name.text.text=speaker;
@@ -175,7 +175,7 @@ public sealed partial class ParkQuest
         }
         UI.Show("interact",lit || nearbyMerchant!=null);
         UI.Label("interact",lit?"E   搬开石头":nearbyMerchant==shopMerchant?
-            (merchantRtc?"V  语音交谈    E  本地对话":"E   和装备店主说话"):"E   和彩棚商人说话");
+            "V  语音交谈    E  本地对话":"E   和彩棚商人说话");
         UI.Show("open",equipped);UI.Show("progress",!equipped && (met || offer));
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚金币");
     }
