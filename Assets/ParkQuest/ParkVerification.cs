@@ -2,6 +2,8 @@
 using UnityEngine;
 using System;
 using System.Linq;
+using Intent=ParkShopDialogue.Intent;
+using Role=ParkShopDialogue.Role;
 public sealed partial class ParkQuest
 {
     public void VerifyRoute()
@@ -35,8 +37,8 @@ public sealed partial class ParkQuest
         Grab(MapPoint(Pos));Check(correct && Direction==3,"map bearing");Walk();
         player.position=World(meiCryCenter);
         Check(TryCompanionZone() && mode==Mode.Talk && who.StartsWith("小美  /"),"Mei comfort zone");
-        Respond("你怎么这么笨");Check(rounds==0,"negative comfort");
-        foreach(var line in kind)Respond(line);
+        choices[1]();Check(rounds==0,"negative comfort");
+        foreach(var line in kind)Yes();
         Check(rounds==4,"comfort");Yes();
         Check(!TryCompanionZone(),"Mei comfort zone once");
         player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,faultRadius,.75f));Sense();
@@ -57,6 +59,54 @@ public sealed partial class ParkQuest
         Yes();Friend(false);Yes();
         Check(mode==Mode.Reveal,"collaboration");
         Debug.Log("[Park] PASS purchase, repeat, map, comfort, fault, repair, treasure");
+    }
+    public void VerifyNpcRoute()
+    {
+        void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
+        void Turn(Role role,Intent intent)
+        {
+            Check(CurrentRole==role && ParkShopDialogue.Actions(role).Contains(intent),role+" "+intent);
+            activeRole=role;
+            VoiceAction(intent);
+        }
+        armed=introShowing=useCamera=readAloud=false;
+        StopVoice();Walk();player.position=World(ShopPoint);
+        Turn(Role.Explorer,Intent.Price);
+        Check(!offer && met,"price alone");
+        var explorer=new NpcTurns(Role.Explorer,VoiceAction);
+        explorer.Begin("1","我没有足够的寻宝币，怎么才能赚到呢？");
+        explorer.FinishDirectReply();
+        Check(offer && !equipped,"earn clue");
+        player.position=World(TraderPoint);
+        Turn(Role.Trader,Intent.Hunt);FinishAction();
+        Check(mode==Mode.Hunt,"hunt");
+        score=price+1;LeaveTask();
+        Check(coins==price+1 && lastCatch==coins,"reward");
+        Turn(Role.Trader,Intent.Leave);FinishAction();
+        player.position=World(ShopPoint);
+        Turn(Role.Explorer,Intent.Confirm);Check(!equipped,"premature confirmation");
+        Turn(Role.Explorer,Intent.Buy);Turn(Role.Explorer,Intent.Cancel);
+        Turn(Role.Explorer,Intent.Confirm);Check(!equipped,"cancel");
+        Turn(Role.Explorer,Intent.Buy);Turn(Role.Explorer,Intent.Confirm);FinishAction();
+        Check(equipped && coins==1,"purchase");
+        Friend(true);Turn(Role.Le,Intent.Map);FinishAction();
+        Check(mode==Mode.Map,"map");Walk();
+        Comfort();Turn(Role.Mei,Intent.State);Check(rounds==0,"no comfort");
+        var meiTurns=new NpcTurns(Role.Mei,VoiceAction);
+        meiTurns.Begin("1","我不想陪你");meiTurns.FinishDirectReply();
+        Check(rounds==0,"declined comfort");
+        meiTurns.Begin("2","别难过，我会一直陪着你");meiTurns.FinishDirectReply();meiTurns.FinishDirectReply();
+        Check(rounds==1,"direct reply counted once");
+        for(int i=0;i<3;i++)Turn(Role.Mei,Intent.Comfort);
+        Check(rounds==4 && afterReply==AfterReply.Walk,"comfort");FinishAction();
+        broken=true;Friend(true);Turn(Role.Le,Intent.Repair);FinishAction();
+        Check(mode==Mode.Fix,"repair");Walk();
+        broken=false;lit=heavy=repaired=true;
+        player.position=World(treasure+Vector2.up*hitRadius*.9f);
+        Friend(true);Turn(Role.Le,Intent.Lift);FinishAction();
+        Friend(false);Turn(Role.Mei,Intent.Lift);
+        Check(askedLe && askedMei && NeedsTeam,"team");
+        StopVoice();
     }
 }
 #endif

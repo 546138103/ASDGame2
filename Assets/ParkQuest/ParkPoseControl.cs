@@ -68,7 +68,6 @@ public sealed partial class ParkQuest
         SyncPoseMode();
         if(poseActive && Input.GetKeyDown(KeyCode.R))CalibratePose();
         if(!Calibrating)return false;
-        pending=null;
         if(Input.GetKeyDown(KeyCode.Escape))ExitPose();
         else if(Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))FinishPoseCalibration();
         else MoveByPose(0);

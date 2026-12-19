@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -18,18 +17,17 @@ public sealed class DoubaoRealtime : IDisposable
     readonly CancellationTokenSource stop=new();
     readonly ConcurrentQueue<string> inbound=new(),outbound=new();
     readonly ConcurrentQueue<float> playback=new();
-    readonly List<string> heldAudio=new();
     readonly StringBuilder replyText=new();
     readonly float[] input=new float[Packet];
     readonly byte[] pcm=new byte[Packet*2];
     readonly AudioSource output;
     readonly AudioClip stream;
-    readonly ShopTurns shop;
+    readonly NpcTurns turns;
     readonly string greeting;
     AudioClip mic;
     string partial="",context,voice;
-    string replyId,storyLine;
-    bool muted,ready,allowAudio,checkingText,receivingAudio,replyPending,audioEnded;
+    string replyId;
+    bool ready,receivingAudio,replyPending;
     long lastSample;
     readonly double drainSeconds;
     float lastPacket;
@@ -51,9 +49,9 @@ public sealed class DoubaoRealtime : IDisposable
                 (double)System.Diagnostics.Stopwatch.Frequency < drainSeconds;
         }
     }
-    bool ProtectSpeech=>shop!=null && !AllowInterruption && (receivingAudio || Draining);
+    bool ProtectSpeech=>!AllowInterruption && (receivingAudio || Draining);
     public bool ReplyFinished=>!replyPending && !Draining;
-    public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"商人正在说话    V 关闭语音":
+    public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"对方正在说话    V 关闭语音":
         partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
     public static string Key
     {
@@ -73,13 +71,13 @@ public sealed class DoubaoRealtime : IDisposable
     }
 
     public DoubaoRealtime(AudioSource sink,string key,string prompt,string speaker,
-        Func<ParkShopDialogue.Intent,string> reply=null,string greeting=null)
+        ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,string greeting)
     {
         if(string.IsNullOrWhiteSpace(key))throw new ArgumentException(nameof(key));
         output=sink;
         context=prompt;
         voice=speaker;
-        if(reply!=null)shop=new ShopTurns(reply);
+        turns=new NpcTurns(role,act);
         Caption=this.greeting=greeting;
         socket.Options.Proxy=System.Net.WebRequest.DefaultWebProxy;
         socket.Options.SetRequestHeader("X-Api-Key",key);
@@ -91,13 +89,13 @@ public sealed class DoubaoRealtime : IDisposable
         _=Run(stop.Token);
     }
 
-    internal static string Config(string type,string prompt,string speaker,bool merchant)
+    string Config(string type,string prompt,string speaker)
     {
         return JsonConvert.SerializeObject(new {type="session."+type,session=new {
             model="1.2.6.1",instructions=prompt,
             audio=new {input=new {format=new {type="pcm",rate=Rate}},
                 output=new {format=new {type="pcm_s16le",rate=24000},voice=speaker}},
-            tools=merchant?new[]{ShopTurns.Tool}:Array.Empty<object>()
+            tools=new[]{turns.Tool}
         }});
     }
 
@@ -106,7 +104,7 @@ public sealed class DoubaoRealtime : IDisposable
         try
         {
             await socket.ConnectAsync(new Uri(Endpoint),token).ConfigureAwait(false);
-            await Send(Config("create",context,voice,shop!=null),token).ConfigureAwait(false);
+            await Send(Config("create",context,voice),token).ConfigureAwait(false);
             Task send=Transmit(token);
             var buf=new byte[32768];
             using var bytes=new System.IO.MemoryStream();
@@ -166,25 +164,12 @@ public sealed class DoubaoRealtime : IDisposable
         if(i<dst.Length)Array.Clear(dst,i,dst.Length-i);
     }
 
-    void ClearVoice()
+    void BeginReply()
     {
-        while(playback.TryDequeue(out _)){}
-        heldAudio.Clear();
-        checkingText=allowAudio=receivingAudio=replyPending=false;
-        replyText.Clear();
-        replyId=storyLine=null;
-    }
-
-    void BeginReply(string line,bool isGreeting=false)
-    {
-        storyLine=line;
         replyId=null;
         replyText.Clear();
-        heldAudio.Clear();
         replyPending=true;
-        receivingAudio=audioEnded=false;
-        allowAudio=isGreeting;
-        checkingText=!isGreeting;
+        receivingAudio=false;
         lastPacket=Time.realtimeSinceStartup;
     }
 
@@ -197,51 +182,22 @@ public sealed class DoubaoRealtime : IDisposable
         return id==replyId;
     }
 
-    void FinishText(string text)
-    {
-        if(!checkingText)return;
-        if(string.IsNullOrWhiteSpace(text))text=replyText.ToString();
-        if(string.IsNullOrWhiteSpace(text))return;
-        checkingText=false;
-        if(audioEnded)replyPending=false;
-        allowAudio=Approved(storyLine,text);
-        if(allowAudio)
-        {
-            // Display the assistant transcript, never the input ASR or the tool's draft.
-            Caption=text.Trim();
-            foreach(var chunk in heldAudio)PlayChunk(chunk);
-        }
-        else Caption=storyLine;
-        heldAudio.Clear();
-    }
-
     void PlayChunk(string encoded)
     {
         var audio=Convert.FromBase64String(encoded);
         for(int j=0;j+1<audio.Length;j+=2)playback.Enqueue((short)(audio[j]|audio[j+1]<<8)/32768f);
     }
 
-    // The service can start TTS before it finishes the text. Never play an unsolicited
-    // shop answer or a clue that hasn't been released by the local story.
-    internal static bool Approved(string line,string text)
+    public void Tick(string speaker)
     {
-        if(string.IsNullOrWhiteSpace(line) || string.IsNullOrWhiteSpace(text))return false;
-        foreach(var word in new[]{"蟋蟀","彩棚","赚钱","捉虫","宝藏在","宝箱在","东南","西南","地图","探测器","金币","已经买","买好了"})
-            if(text.Contains(word) && !line.Contains(word))return false;
-        return true;
+        ProcessEvents(speaker);
+        if(ready && Failure==null)Capture();
     }
 
-    public string Tick(string prompt,string speaker,bool pause=false)
+    // Model speech and subtitles use the same response, including turns with no tool call.
+    void ProcessEvents(string speaker)
     {
-        var text=ProcessEvents(prompt,speaker,pause);
-        if(ready && !muted && Failure==null)Capture();
-        return text;
-    }
-
-    string ProcessEvents(string prompt,string speaker,bool pause)
-    {
-        if(!ready && Time.realtimeSinceStartup-began>15){Failure="豆包连接超时，请检查网络和密钥";return null;}
-        string final=null;
+        if(!ready && Time.realtimeSinceStartup-began>15){Failure="豆包连接超时，请检查网络和密钥";return;}
         while(inbound.TryDequeue(out var raw))
         {
             var msg=JObject.Parse(raw);
@@ -251,84 +207,68 @@ public sealed class DoubaoRealtime : IDisposable
                     ready=true;
                     if(!string.IsNullOrEmpty(greeting))
                     {
-                        BeginReply(greeting,true);
+                        BeginReply();
                         outbound.Enqueue(JsonConvert.SerializeObject(new {type="speech_text_buffer.commit",text=greeting}));
                     }
                     break;
                 case "closed":case "session.closed":case "error":
-                    Failure="豆包连接中断，请检查网络、音色和语音权限";return null;
-                case "response.output_audio.started" when shop!=null:
-                    if(CurrentReply(msg))lastPacket=Time.realtimeSinceStartup;
-                    break;
-                case "response.output_audio.delta":
-                    string audio=(string)msg["delta"];
-                    if(muted || pause || string.IsNullOrEmpty(audio))break;
-                    if(shop!=null)
-                    {
-                        if(!CurrentReply(msg))break;
-                        receivingAudio=true;
-                        lastPacket=Time.realtimeSinceStartup;
-                    }
-                    if(shop==null || allowAudio)PlayChunk(audio);
-                    else if(checkingText)heldAudio.Add(audio);
-                    break;
-                case "response.output_audio.done" when shop!=null:
-                    if(!CurrentReply(msg))break;
-                    receivingAudio=false;
-                    audioEnded=true;
-                    if(!checkingText)replyPending=false;
-                    break;
+                    Failure="豆包连接中断，请检查网络、音色和语音权限";return;
                 case "conversation.item.input_audio_transcription.started":
                     partial="";
-                    if(shop==null)ClearVoice();
                     break;
                 case "conversation.item.input_audio_transcription.delta":
                     partial=(string)msg["partial_transcript"] ?? partial+(string)msg["delta"];break;
                 case "conversation.item.input_audio_transcription.completed":
-                    if(!muted && !pause)final=(string)msg["transcript"] ?? (string)msg["text"] ?? partial;
-                    if(shop!=null && !string.IsNullOrWhiteSpace(final) && !ProtectSpeech)
-                    {
-                        if(AllowInterruption)ClearVoice();
-                        shop.Begin((string)msg["item_id"]);
-                    }
-                    partial="";break;
-                case "response.function_call_arguments.done" when shop!=null:
-                    var result=shop.Answer(msg["items"] as JArray);
+                    var text=(string)msg["transcript"] ?? (string)msg["text"] ?? partial;
+                    partial="";
+                    // Capture already suppresses speaker echo. A completed utterance can
+                    // arrive while buffered audio is draining and must not be discarded.
+                    if(string.IsNullOrWhiteSpace(text))break;
+                    if(AllowInterruption)while(playback.TryDequeue(out _)){}
+                    turns.Begin((string)msg["item_id"],text);
+                    BeginReply();
+                    break;
+                case "response.function_call_arguments.done":
+                    var result=turns.Answer(msg["items"] as JArray);
                     if(result==null)break;
-                    BeginReply(shop.Line);
+                    BeginReply();
                     outbound.Enqueue(result);
                     break;
-                case "response.output_text.delta" when checkingText:
-                    if(CurrentReply(msg))replyText.Append((string)msg["delta"]);
+                case "response.output_text.delta":
+                    if(!CurrentReply(msg))break;
+                    replyText.Append((string)msg["delta"]);
+                    Caption=replyText.ToString();
                     break;
-                case "response.output_text.done" when checkingText:
-                    if(CurrentReply(msg))FinishText((string)msg["text"]);
+                case "response.output_text.done":
+                    if(!CurrentReply(msg))break;
+                    string transcript=(string)msg["text"];
+                    if(!string.IsNullOrWhiteSpace(transcript))Caption=transcript.Trim();
+                    turns.FinishDirectReply();
+                    break;
+                case "response.output_audio.delta":
+                    string audio=(string)msg["delta"];
+                    if(string.IsNullOrEmpty(audio) || !CurrentReply(msg))break;
+                    receivingAudio=true;
+                    lastPacket=Time.realtimeSinceStartup;
+                    PlayChunk(audio);
+                    break;
+                case "response.output_audio.done":
+                    if(CurrentReply(msg))
+                    {
+                        turns.FinishDirectReply();
+                        replyPending=receivingAudio=false;
+                    }
                     break;
             }
         }
-        if(!ready)return null;
+        if(!ready)return;
         if(replyPending && Time.realtimeSinceStartup-lastPacket>12)
+            replyPending=receivingAudio=false;
+        if(speaker!=voice)
         {
-            // Recover from a lost final event without discarding samples still playing.
-            FinishText(null);
-            if(checkingText)Caption=storyLine;
-            heldAudio.Clear();
-            checkingText=replyPending=receivingAudio=false;
+            voice=speaker;
+            outbound.Enqueue(Config("update",context,voice));
         }
-        if(pause!=muted)
-        {
-            muted=pause;
-            outbound.Enqueue(muted?"{\"type\":\"input_audio_mute.commit\"}":"{\"type\":\"input_audio_unmute.commit\"}");
-            if(muted){EndMic();ClearVoice();}
-        }
-        if(muted)return null;
-        if(prompt!=context || speaker!=voice)
-        {
-            if(speaker!=voice)ClearVoice();
-            context=prompt;voice=speaker;
-            outbound.Enqueue(Config("update",context,voice,shop!=null));
-        }
-        return final;
     }
 
     void Capture()

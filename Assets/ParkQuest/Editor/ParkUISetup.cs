@@ -27,11 +27,11 @@ public sealed class ParkCanvasInspector:Editor
                 ui.Show("timer",state!="map");
                 ui.Show("sample",state=="hunt");
                 ui.Show("taskHint",true);
-                ui.Label("taskName",state=="hunt"?"草地捉蟋蟀":state=="map"?"我们在哪儿":"修理探测器");
+                ui.Label("taskName",state=="hunt"?"草地捉蟋蟀":state=="map"?"我们在哪儿":"修理探测仪");
                 ui.Label("guide",state=="hunt"?"握住蟋蟀，移到口袋后松开":state=="map"?"在你现在的位置握拳或点击":"找大小和形状都相同的螺丝    0 / 3");
                 ui.Label("exit",state=="map"?"返回":"结束本轮");
-                ui.Label("speaker",intro?"老师":"彩棚商人");
-                ui.Label("body",intro?"老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。":"这一轮收到了 9 只蟋蟀，给你 9 枚金币。你们共有 10 枚。");
+                ui.Label("speaker",intro?"老师":"蟋蟀商人");
+                ui.Label("body",intro?"老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。":"这一轮收到了 9 只蟋蟀，给你 9 枚寻宝币。你们共有 10 枚。");
                 ui.Label("yes",intro?"一起出发":"再来一次");ui.Label("no",intro?"怎么玩":"回公园");
                 EditorSceneManager.MarkSceneDirty(ui.gameObject.scene);
                 EditorGUIUtility.PingObject(ui[focus].rect.gameObject);
@@ -144,8 +144,8 @@ static class ParkUISetup
         talk.anchorMin=talk.anchorMax=new Vector2(.5f,0);talk.anchoredPosition=new Vector2(0,138);
         var speaker=Panel(talk,"speaker","说话人",31,-33,165,58,jade,21,false);
         speaker.pivot=new Vector2(0,.5f);speaker.anchoredPosition=new Vector2(31,4);
-        Caption(speaker,"speaker","彩棚商人",22,white);
-        var body=Label(talk,"body","对话正文",42,32,934,94,"这一轮收到了 9 只蟋蟀，给你 9 枚金币。你们共有 10 枚。",25,ink,false,true);
+        Caption(speaker,"speaker","蟋蟀商人",22,white);
+        var body=Label(talk,"body","对话正文",42,32,934,94,"这一轮收到了 9 只蟋蟀，给你 9 枚寻宝币。你们共有 10 枚。",25,ink,false,true);
         body.rectTransform.anchorMin=Vector2.zero;body.rectTransform.anchorMax=Vector2.one;
         body.rectTransform.offsetMin=new Vector2(42,94);body.rectTransform.offsetMax=new Vector2(-40,-32);
         RightBottom(Button(talk,"yes","选项 1 · 确认",716,138,262,58,"再来一次"),38,24);
@@ -161,27 +161,27 @@ static class ParkUISetup
         var mission=Panel(hud,null,"当前任务",23,21,464,79,ink);
         Label(mission,"clock","小队时间",22,3,424,27,"寻宝小队    /    00:00",17,sun,true,true);
         Label(mission,"mission","目标",22,29,425,43,"到凉亭问问装备的价格",24,white,true,true);
-        var cash=Panel(hud,null,"金币",914,22,161,46,paper);
+        var cash=Panel(hud,null,"寻宝币",914,22,161,46,paper);
         Panel(cash,null,"图标",15.5f,10.5f,25,25,sun,13,false);
-        Label(cash,"coins","数量",46,0,112,46,"10  金币",21,ink);
-        var detector=Panel(hud,"detector","探测器",971,83,283,62,ink);
+        Label(cash,"coins","数量",46,0,112,46,"10  寻宝币",21,ink);
+        var detector=Panel(hud,"detector","探测仪",971,83,283,62,ink);
         Panel(detector,"lamp","信号灯",18.5f,15.5f,31,31,sun,16,false);
-        Label(detector,"signal","探测状态",59,1,211,60,"探测器  /  有信号",19,white);
-        var route=Panel(hud,"route","方向指引",25,115,262,49,paper);Caption(route,"route","彩棚商人   /   左前方",20,ink);
+        Label(detector,"signal","探测状态",59,1,211,60,"探测仪  /  有信号",19,white);
+        var route=Panel(hud,"route","方向指引",25,115,262,49,paper);Caption(route,"route","蟋蟀商人   /   左前方",20,ink);
         for(int i=0;i<3;i++)
         {
-            string id="tag"+i;string value=i==0?"小乐":i==1?"小美":"装备店";
+            string id="tag"+i;string value=i==0?"小乐":i==1?"小美":"探险家哥哥";
             var anchor=Node(hud,value+" · 跟随点",i==0?752:i==1?465:640,i==2?205:295,0,0,id);
-            var tag=Panel(anchor,null,"标签偏移",i==2?-45:-35,-19,i==2?90:70,38,i==2?sun:ink,13,false);
+            var tag=Panel(anchor,null,"标签偏移",i==2?-60:-35,-19,i==2?120:70,38,i==2?sun:ink,13,false);
             Caption(tag,id,value,19,i==2?ink:white);
         }
-        Button(hud,"interact","互动",456,547,368,55,"E   和装备店主说话");
+        Button(hud,"interact","互动",456,547,368,55,"E   和探险家哥哥说话");
         var bar=Panel(hud,null,"底部操作栏",24,633,1232,68,ink);
         Label(bar,null,"移动说明",13,0,348,68,"WASD  /  方向键移动     F1  帮助",19,white);
         Button(bar,"le","找小乐",383,10,195,46,"1    找小乐",false);
         Button(bar,"mei","找小美",593,10,195,46,"2    找小美",false);
         Button(bar,"open","打开藏宝图",947,10,270,46,"M    打开藏宝图");
-        Label(bar,"progress","装备进度",813,2,397,64,"装备进度     0  /  5  枚金币",21,sun);
+        Label(bar,"progress","装备进度",813,2,397,64,"装备进度     0  /  8  枚寻宝币",21,sun);
     }
     static void Tasks()
     {
@@ -200,7 +200,7 @@ static class ParkUISetup
         Stretch(Photo(sample,"hopper","蟋蟀",0,0,122,122,"Hopper"),-6.5f);
         Photo(hunt,"bugDrag","手中蟋蟀",0,0,116,116,"Hopper");
 
-        var fix=Node(stage,"05 修理探测器",0,0,1280,720,"fix");
+        var fix=Node(stage,"05 修理探测仪",0,0,1280,720,"fix");
         var tray=Node(fix,"工具盘 · 4×4",391,112,496,400,"tray");
         for(int i=0;i<16;i++)
         {

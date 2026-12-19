@@ -8,7 +8,7 @@ public sealed partial class ParkQuest
     readonly int[] tray=new int[16];
     Vector2 MapPoint(Vector2 p)=>new(atlasRect.x+(p.x+33.25f)/54*atlasRect.width,
         atlasRect.y+(34.25f-p.y)/46*atlasRect.height);
-    int score,target,held=-1;
+    int lastCatch,score,target,held=-1;
     float timeLeft,spawn,ready,answerTime;
     Vector2 pointer,answer;
     bool lastGrip,handDrag,correct,review;
@@ -126,7 +126,7 @@ public sealed partial class ParkQuest
             if(score>=required)
             {
                 broken=false;repaired=true;
-                Say("小乐","探测器修好啦！走近石头，等指示灯一直亮着再搬。","去看看",Walk,null,null,"fixed");
+                Say("小乐","探测仪修好啦！走近石头，等指示灯一直亮着再搬。","去看看",Walk,null,null,"fixed");
             }
             else FillTray();
         }
@@ -135,10 +135,11 @@ public sealed partial class ParkQuest
     {
         if(mode==Mode.Hunt)
         {
-            coins+=score;
-            string Result()=>$"这一轮收到了 {score} 只蟋蟀，给你 {score} 枚金币。你们共有 {coins} 枚。"+
+            lastCatch=score;
+            coins+=lastCatch;
+            string Result()=>$"这一轮收到了 {score} 只蟋蟀，给你 {score} 枚寻宝币。你们共有 {coins} 枚。"+
                 (coins<price?$"买装备还差 {price-coins} 枚。":"");
-            Say("彩棚商人",Result(),"再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);
+            Say("蟋蟀商人",Result(),"再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);
             refreshCoinDialog=()=>speech=Result();
         }
         else if(mode==Mode.Fix)

@@ -248,7 +248,7 @@ public sealed partial class ParkQuest
 
     void OnApplicationFocus(bool focused)
     {
-        if(!focused){EndShopCall();StopVoice();}
+        if(!focused)StopVoice();
         if(!focused && poseCamera!=null)StopPoseCapture(false);
         if(focused || !lookCaptured)return;
         cursorFree=true;
@@ -403,7 +403,6 @@ public sealed partial class ParkQuest
     void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
     void OnDisable()
     {
-        EndShopCall();
         StopVoice();
         hands.Dispose();
         if(posePanel)posePanel.gameObject.SetActive(false);

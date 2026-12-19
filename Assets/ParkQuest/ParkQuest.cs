@@ -15,7 +15,8 @@ public sealed partial class ParkQuest : MonoBehaviour
     // Keep the saved coordinates as fallback for scenes created before the NPCs were added.
     [HideInInspector] public Vector2 shop=new(-26,16.2f), trader=new(-27.8f,22.6f);
     [Min(1)] public float speed=3.8f;
-    [Min(1)] public int price=5;
+    [InspectorName("装备售价（寻宝币）"),Min(1)] public int equipmentPrice=8;
+    int price=>equipmentPrice;
 
     [Serializable]
     public sealed class Merchant
@@ -33,13 +34,13 @@ public sealed partial class ParkQuest : MonoBehaviour
     }
 
     [Header("商人 · 标签与交互")]
-    [InspectorName("装备商人")] public Merchant shopMerchant=new();
-    [InspectorName("彩棚商人")] public Merchant traderMerchant=new();
+    [InspectorName("探险家哥哥")] public Merchant shopMerchant=new();
+    [InspectorName("蟋蟀商人")] public Merchant traderMerchant=new();
     [InspectorName("始终显示的凉亭")] public Transform merchantGazebo;
     [InspectorName("在 Scene 中显示商人交互范围")] public bool showMerchantZones=true;
     public Vector2 ShopPoint => shopMerchant.Position(shop);
     public Vector2 TraderPoint => traderMerchant.Position(trader);
-    [Header("捉蟋蟀 · 一只一枚金币")]
+    [Header("捉蟋蟀 · 一只一枚寻宝币")]
     [Min(1)] public float huntSeconds=30;
     [Min(.2f)] public float lifetime=1;
     [Range(1,12)] public int perSecond=3;
@@ -121,9 +122,9 @@ public sealed partial class ParkQuest : MonoBehaviour
             return toShop<shopMerchant.radius ? shopMerchant : null;
         }
     }
-    string Mission => !equipped ? (!offer ? "到凉亭和装备商人聊一聊" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
-        : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
-        : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测器的声音";
+    string Mission => !equipped ? (!offer ? "到凉亭和探险家哥哥聊一聊" : coins<price?"去彩棚找蟋蟀商人":"回凉亭购买装备")
+        : broken?"探测仪坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
+        : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测仪的声音";
 
     void Start()
     {
@@ -151,7 +152,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
         introShowing=false;
-        EndShopCall();
+        StopVoice();
         if(Playing) { hands.Dispose(); StopMapAudio(); }
         mode=Mode.Talk;
         refreshCoinDialog=null;
@@ -164,6 +165,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Walk()
     {
+        if(listening)StopVoice();
         if(Playing) { hands.Close(poseActive && poseMovement); StopMapAudio(); }
         mode=Mode.Walk;
         toastUntil=0;
@@ -178,37 +180,37 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Shop()
     {
-        if(equipped){Say("装备店","地图和探测器都在背包里。祝你们寻宝顺利！","谢谢",Walk);return;}
+        if(equipped){Say("探险家哥哥","寻宝图和探测仪都在背包里。祝你们寻宝顺利！","谢谢",Walk);return;}
         if(met){Quote();return;}
-        Say("装备店","你好呀！这里有专门给探险小队准备的装备。","有什么用？",()=>
-            Say("装备店","在地图上找到自己的位置，小乐会告诉你往哪走。离宝藏越近，探测器的声音就越急。","要多少钱？",Quote,"等会儿再来",Walk),"先看看",Walk,"shop");
+        Say("探险家哥哥","你好呀！这里有专门给探险小队准备的装备。","有什么用？",()=>
+            Say("探险家哥哥","在寻宝图上找到自己的位置，小乐会告诉你往哪走。离宝藏越近，探测仪的声音就越急。","要多少钱？",Quote,"等会儿再来",Walk),"先看看",Walk,"shop");
     }
 
     void Quote()
     {
         met=true;
-        string PriceLine()=>$"一套地图和探测器要 {price} 枚金币。你们现在有 {coins} 枚。";
+        string PriceLine()=>$"一套寻宝图和探测仪要 {price} 枚寻宝币。你们现在有 {coins} 枚。";
         string BuyLabel()=>coins>=price?"买一套":"钱不够怎么办？";
-        Say("装备店",PriceLine(),BuyLabel(),()=>
+        Say("探险家哥哥",PriceLine(),BuyLabel(),()=>
         {
             if(coins<price)
             {
                 offer=true;
-                Say("装备店","前面彩棚下的商人正着急呢。帮他做点事，也许就能赚到金币。","去问问他",Walk,null,null,"money");
+                Say("探险家哥哥","有位蟋蟀商人在寻找珍贵的蟋蟀，或许你们可以去帮帮他，得到寻宝币哦！","去问问他",Walk,null,null,"money");
                 return;
             }
-            coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
-            Say("装备店","地图和探测器收好啦！按 M 看地图，沿小路走过喷泉，留心探测器的声音。","开始探险",Walk,null,null,"gear");
+            BuyEquipment();
+            Say("探险家哥哥","寻宝图和探测仪收好啦！按 M 看地图，沿小路走过喷泉，留心探测仪的声音。","开始探险",Walk,null,null,"gear");
         },"等会儿再来",Walk);
         refreshCoinDialog=()=>{speech=PriceLine();responses[0]=BuyLabel();};
     }
 
     void Trader()
     {
-        Say("彩棚商人","哎呀，草地里的珍贵蟋蟀跳得太快了！我急着找它们呢。","我能帮你吗？",()=>
+        Say("蟋蟀商人","哎呀，草地里的珍贵蟋蟀跳得太快了！我急着找它们呢。","我能帮你吗？",()=>
         {
             offer=true;
-            Say("彩棚商人","你们每捉到一只蟋蟀，放进右下角的口袋，我就给你们一枚金币！\n（这样就能赚到装备钱啦！）","我要玩",()=>Begin(Mode.Hunt),"下次再来",Walk,"bug");
+            Say("蟋蟀商人","你们每捉到一只蟋蟀，放进右下角的口袋，我就给你们一枚寻宝币！\n（这样就能赚到装备钱啦！）","我要玩",()=>Begin(Mode.Hunt),"下次再来",Walk,"bug");
         },"先等等",Walk,"bug");
     }
 
@@ -217,7 +219,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         string name=isLe?"小乐":"小美";
         if(broken && isLe)
         {
-            Say(name,$"探测器坏了，我可以修理！帮我把形状和大小都对的螺丝放进孔里，装好 {required} 颗就行。","一起修",()=>Begin(Mode.Fix),"等一等",Walk,"repair");
+            Say(name,$"探测仪坏了，我可以修理！帮我把形状和大小都对的螺丝放进孔里，装好 {required} 颗就行。","一起修",()=>Begin(Mode.Fix),"等一等",Walk,"repair");
             return;
         }
         if(lit && heavy)
@@ -231,7 +233,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             },"等一下",Walk);
             return;
         }
-        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?$"宝藏在我们的{compass[ViewDirection(treasure)]}。看看地图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问店主吧。","一起走",Walk);
+        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?"我们一起看看寻宝图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问探险家哥哥吧。","一起走",Walk);
     }
 
     // The second coordinate is world Z. Both Scene gizmos and gameplay use these bounds.
@@ -294,7 +296,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(!repaired && d<=faultRadius)
         {
             broken=true;lit=false;
-            Say("我的心声","呀，探测器怎么不亮了？是不是坏了？","想想办法",Walk,null,null,"break");
+            Say("我的心声","呀，探测仪怎么不亮了？是不是坏了？","想想办法",Walk,null,null,"break");
             return;
         }
         if(repaired && d<=hitRadius)
@@ -330,7 +332,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     {
         if(HandleCheatMenu())
         {
-            EndShopCall();
+            StopVoice();
             if(poseCamera!=null)StopPoseCapture(false);
             return;
         }
@@ -339,36 +341,47 @@ public sealed partial class ParkQuest : MonoBehaviour
         {
             if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         }
-        if(mode==Mode.Walk && HandlePoseCalibration()){EndShopCall();return;}
+        if(mode==Mode.Walk && HandlePoseCalibration()){StopVoice();return;}
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
-        PumpMerchant();
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
-        var phrase=pending;pending=null;
         if(started && mode!=Mode.Win && mode!=Mode.Reveal)
         {
             elapsed+=Time.deltaTime;
             if(equipped) sinceGear+=Time.deltaTime;
+        }
+        if(listening)
+        {
+            if(Input.GetKeyDown(KeyCode.Escape)){ToggleMic();return;}
+            if(Input.GetKeyDown(KeyCode.E))
+            {
+                ToggleMic();
+                if(mode==Mode.Walk)Interact();
+                return;
+            }
+            if(afterReply==AfterReply.None && !Crying)
+            {
+                if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
+                if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
+            }
+            if(mode==Mode.Walk)
+            {
+                if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
+                MoveTeam();
+                if(CurrentRole!=activeRole)StopVoice();
+            }
+            return;
         }
         if(mode==Mode.Talk)
         {
             if(Time.unscaledTime<untilChoice) return;
             if(Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.Space)||Input.GetKeyDown(KeyCode.Alpha1)) choices[0]?.Invoke();
             else if(Input.GetKeyDown(KeyCode.Alpha2)||Input.GetKeyDown(KeyCode.Escape)) choices[1]?.Invoke();
-            else if(phrase!=null) Respond(phrase);
             return;
         }
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
-        if(shopCall!=null)
-        {
-            if(Input.GetKeyDown(KeyCode.Escape)){ToggleMerchant();return;}
-            if(Input.GetKeyDown(KeyCode.E)){ToggleMerchant();Shop();return;}
-            MoveTeam();
-            if(!AtShop)EndShopCall();
-            return;
-        }
         if(equipped)
         {
             if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}
@@ -378,12 +391,10 @@ public sealed partial class ParkQuest : MonoBehaviour
                 if(Distance>signalRadius){Begin(Mode.Map);return;}
             }
         }
-        if(Input.GetKeyDown(KeyCode.Alpha1)||phrase=="小乐"){Friend(true);return;}
-        if(Input.GetKeyDown(KeyCode.Alpha2)||phrase=="小美"){Friend(false);return;}
+        if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
+        if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
         if(Input.GetKeyDown(KeyCode.M) && equipped){Begin(Mode.Map);return;}
-        if(Input.GetKeyDown(KeyCode.E)||phrase=="你好"||phrase=="搬石头"){Interact();return;}
-        if(phrase=="我要玩" && NearbyMerchant==traderMerchant){Begin(Mode.Hunt);return;}
-        if(phrase=="一起修" && broken){Friend(true);return;}
+        if(Input.GetKeyDown(KeyCode.E)){Interact();return;}
         if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         MoveTeam();
         if(TryCompanionZone())return;
@@ -394,7 +405,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     {
         if(speaking!=null) StopCoroutine(speaking);
         voice.Stop();
-        if(!listening && readAloud && keys!=null && keys.Length>0 && keys[0]!=null) speaking=StartCoroutine(Read(keys));
+        if(!listening && !(armed && mode==Mode.Talk && CurrentRole!=ParkShopDialogue.Role.None) && readAloud && keys!=null && keys.Length>0 && keys[0]!=null) speaking=StartCoroutine(Read(keys));
     }
     IEnumerator Read(string[] keys)
     {
@@ -428,7 +439,6 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void OnDestroy()
     {
-        EndShopCall();
         hands.Dispose();
         StopVoice();
         if(ping)Destroy(ping);

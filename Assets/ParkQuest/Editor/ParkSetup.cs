@@ -21,7 +21,7 @@ static class ParkSetup
         var gazebo=Resolve(q.merchantGazebo,"SM_Env_Gazebo_01");
         if(!shop || !trader || !gazebo)
         {
-            Debug.LogWarning("请先在 Park Quest 中指定装备商人、彩棚商人和凉亭。",q);
+            Debug.LogWarning("请先在 Park Quest 中指定探险家哥哥、蟋蟀商人和凉亭。",q);
             return;
         }
 
