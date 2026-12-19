@@ -6,6 +6,8 @@ public sealed partial class ParkQuest
     [Header("豆包 3.0 · 实时语音")]
     [Tooltip("进入装备店范围自动使用麦克风，可能产生云端费用。关闭时按 V 开启。")]
     public bool autoMerchantMic;
+    [Tooltip("默认等装备商人说完再接收语音，避免外放回声打断。戴耳机时可开启插话。")]
+    public bool allowMerchantInterruption;
     [Tooltip("装备商人 · 可在对话中修改音色 ID。")]
     public string merchantVoice="zh_female_vv_uranus_bigtts";
     [Tooltip("彩棚商人")]
@@ -20,7 +22,7 @@ public sealed partial class ParkQuest
     readonly ParkShopDialogue shopStory=new();
     DoubaoRealtime shopCall;
     bool armed,waitForExit,introShowing;
-    float farewellUntil,introRemaining;
+    float introRemaining;
     bool AtShop=>mode==Mode.Walk && !Calibrating && NearbyMerchant==shopMerchant;
 
     void StartExploring()
@@ -57,7 +59,6 @@ public sealed partial class ParkQuest
         string line=shopStory.Reply(intent,price,ref coins,ref equipped,ref offer);
         met|=shopStory.knowsPrice;
         if(!owned && equipped){sinceGear=0;nextMap=mapEvery;}
-        if(shopStory.leaving)farewellUntil=Time.unscaledTime+4;
         return line;
     }
 
@@ -91,7 +92,7 @@ public sealed partial class ParkQuest
             return;
         }
         if(waitForExit)return;
-        if(shopCall!=null && shopStory.leaving && Time.unscaledTime>=farewellUntil)
+        if(shopCall!=null && shopStory.leaving && shopCall.ReplyFinished)
         {
             waitForExit=true;
             EndShopCall();
@@ -107,6 +108,7 @@ public sealed partial class ParkQuest
                 shopCall=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,ParkShopDialogue.Instructions,
                     merchantVoice,ShopTurn,equipped?"又见面啦，装备还好用吗？":ParkShopDialogue.Greeting);
             }
+            shopCall.AllowInterruption=allowMerchantInterruption && !shopStory.leaving;
             shopCall.Tick(ParkShopDialogue.Instructions,merchantVoice);
             if(shopCall.Failure==null)return;
             Note(shopCall.Failure+"，按 E 使用本地对话");

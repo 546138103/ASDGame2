@@ -19,6 +19,7 @@ public sealed class DoubaoRealtime : IDisposable
     readonly ConcurrentQueue<string> inbound=new(),outbound=new();
     readonly ConcurrentQueue<float> playback=new();
     readonly List<string> heldAudio=new();
+    readonly StringBuilder replyText=new();
     readonly float[] input=new float[Packet];
     readonly byte[] pcm=new byte[Packet*2];
     readonly AudioSource output;
@@ -27,14 +28,33 @@ public sealed class DoubaoRealtime : IDisposable
     readonly string greeting;
     AudioClip mic;
     string partial="",context,voice;
-    bool muted,ready,allowAudio,checkingText;
+    string replyId,storyLine;
+    bool muted,ready,allowAudio,checkingText,receivingAudio,replyPending,audioEnded;
+    long lastSample;
+    readonly double drainSeconds;
+    float lastPacket;
     volatile bool disposed;
     float began;
     int read;
     public bool Connected=>ready;
     public string Failure {get; private set;}
     public string Caption {get; private set;}
-    public string Status=>!ready?"正在连接豆包…":partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
+    public bool AllowInterruption {get;set;}
+    // A streaming clip reads ahead of the mixer. An empty queue alone is not audible completion.
+    bool Draining
+    {
+        get
+        {
+            if(!playback.IsEmpty)return true;
+            long readAt=Interlocked.Read(ref lastSample);
+            return readAt!=0 && (System.Diagnostics.Stopwatch.GetTimestamp()-readAt)/
+                (double)System.Diagnostics.Stopwatch.Frequency < drainSeconds;
+        }
+    }
+    bool ProtectSpeech=>shop!=null && !AllowInterruption && (receivingAudio || Draining);
+    public bool ReplyFinished=>!replyPending && !Draining;
+    public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"商人正在说话    V 关闭语音":
+        partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
     public static string Key
     {
         get
@@ -64,6 +84,8 @@ public sealed class DoubaoRealtime : IDisposable
         socket.Options.Proxy=System.Net.WebRequest.DefaultWebProxy;
         socket.Options.SetRequestHeader("X-Api-Key",key);
         stream=AudioClip.Create("Seeduplex",24000,1,24000,true,Fill);
+        AudioSettings.GetDSPBufferSize(out var length,out var buffers);
+        drainSeconds=stream.length+.15+length*buffers/(double)Math.Max(1,AudioSettings.outputSampleRate);
         output.clip=stream;output.loop=true;output.Play();
         began=Time.realtimeSinceStartup;
         _=Run(stop.Token);
@@ -138,14 +160,59 @@ public sealed class DoubaoRealtime : IDisposable
 
     void Fill(float[] dst)
     {
-        for(int i=0;i<dst.Length;i++)if(!playback.TryDequeue(out dst[i]))dst[i]=0;
+        int i=0;
+        while(i<dst.Length && playback.TryDequeue(out dst[i]))i++;
+        if(i>0)Interlocked.Exchange(ref lastSample,System.Diagnostics.Stopwatch.GetTimestamp());
+        if(i<dst.Length)Array.Clear(dst,i,dst.Length-i);
     }
 
     void ClearVoice()
     {
         while(playback.TryDequeue(out _)){}
         heldAudio.Clear();
-        checkingText=allowAudio=false;
+        checkingText=allowAudio=receivingAudio=replyPending=false;
+        replyText.Clear();
+        replyId=storyLine=null;
+    }
+
+    void BeginReply(string line,bool isGreeting=false)
+    {
+        storyLine=line;
+        replyId=null;
+        replyText.Clear();
+        heldAudio.Clear();
+        replyPending=true;
+        receivingAudio=audioEnded=false;
+        allowAudio=isGreeting;
+        checkingText=!isGreeting;
+        lastPacket=Time.realtimeSinceStartup;
+    }
+
+    bool CurrentReply(JObject msg)
+    {
+        string id=(string)msg["response_id"];
+        if(!replyPending)return false;
+        if(string.IsNullOrEmpty(id))return true;
+        replyId??=id;
+        return id==replyId;
+    }
+
+    void FinishText(string text)
+    {
+        if(!checkingText)return;
+        if(string.IsNullOrWhiteSpace(text))text=replyText.ToString();
+        if(string.IsNullOrWhiteSpace(text))return;
+        checkingText=false;
+        if(audioEnded)replyPending=false;
+        allowAudio=Approved(storyLine,text);
+        if(allowAudio)
+        {
+            // Display the assistant transcript, never the input ASR or the tool's draft.
+            Caption=text.Trim();
+            foreach(var chunk in heldAudio)PlayChunk(chunk);
+        }
+        else Caption=storyLine;
+        heldAudio.Clear();
     }
 
     void PlayChunk(string encoded)
@@ -184,48 +251,70 @@ public sealed class DoubaoRealtime : IDisposable
                     ready=true;
                     if(!string.IsNullOrEmpty(greeting))
                     {
-                        allowAudio=true;
+                        BeginReply(greeting,true);
                         outbound.Enqueue(JsonConvert.SerializeObject(new {type="speech_text_buffer.commit",text=greeting}));
                     }
                     break;
                 case "closed":case "session.closed":case "error":
                     Failure="豆包连接中断，请检查网络、音色和语音权限";return null;
+                case "response.output_audio.started" when shop!=null:
+                    if(CurrentReply(msg))lastPacket=Time.realtimeSinceStartup;
+                    break;
                 case "response.output_audio.delta":
                     string audio=(string)msg["delta"];
                     if(muted || pause || string.IsNullOrEmpty(audio))break;
+                    if(shop!=null)
+                    {
+                        if(!CurrentReply(msg))break;
+                        receivingAudio=true;
+                        lastPacket=Time.realtimeSinceStartup;
+                    }
                     if(shop==null || allowAudio)PlayChunk(audio);
-                    else if(checkingText && heldAudio.Count<128)heldAudio.Add(audio);
+                    else if(checkingText)heldAudio.Add(audio);
+                    break;
+                case "response.output_audio.done" when shop!=null:
+                    if(!CurrentReply(msg))break;
+                    receivingAudio=false;
+                    audioEnded=true;
+                    if(!checkingText)replyPending=false;
                     break;
                 case "conversation.item.input_audio_transcription.started":
                     partial="";
-                    ClearVoice();
-                    shop?.Begin((string)msg["item_id"]);
+                    if(shop==null)ClearVoice();
                     break;
                 case "conversation.item.input_audio_transcription.delta":
                     partial=(string)msg["partial_transcript"] ?? partial+(string)msg["delta"];break;
                 case "conversation.item.input_audio_transcription.completed":
                     if(!muted && !pause)final=(string)msg["transcript"] ?? (string)msg["text"] ?? partial;
+                    if(shop!=null && !string.IsNullOrWhiteSpace(final) && !ProtectSpeech)
+                    {
+                        if(AllowInterruption)ClearVoice();
+                        shop.Begin((string)msg["item_id"]);
+                    }
                     partial="";break;
                 case "response.function_call_arguments.done" when shop!=null:
                     var result=shop.Answer(msg["items"] as JArray);
                     if(result==null)break;
-                    Caption=shop.Line;
-                    checkingText=true;
+                    BeginReply(shop.Line);
                     outbound.Enqueue(result);
                     break;
-                case "response.output_text.done" when shop!=null && checkingText:
-                    checkingText=false;
-                    allowAudio=Approved(Caption,(string)msg["text"]);
-                    if(allowAudio)foreach(var chunk in heldAudio)PlayChunk(chunk);
-                    heldAudio.Clear();
+                case "response.output_text.delta" when checkingText:
+                    if(CurrentReply(msg))replyText.Append((string)msg["delta"]);
                     break;
-                case "response.done" when shop!=null:
-                    if(shop.Line==null && !allowAudio)Caption="可以再说一遍吗？";
-                    allowAudio=false;
+                case "response.output_text.done" when checkingText:
+                    if(CurrentReply(msg))FinishText((string)msg["text"]);
                     break;
             }
         }
         if(!ready)return null;
+        if(replyPending && Time.realtimeSinceStartup-lastPacket>12)
+        {
+            // Recover from a lost final event without discarding samples still playing.
+            FinishText(null);
+            if(checkingText)Caption=storyLine;
+            heldAudio.Clear();
+            checkingText=replyPending=receivingAudio=false;
+        }
         if(pause!=muted)
         {
             muted=pause;
@@ -253,11 +342,15 @@ public sealed class DoubaoRealtime : IDisposable
         int position=Microphone.GetPosition(null);
         if(position<0){Failure="麦克风不可用";return;}
         int available=(position-read+mic.samples)%mic.samples;
+        // Keep the service's 20 ms cadence, but don't send loudspeaker echo as a new turn.
+        bool silence=ProtectSpeech;
+        if(silence)Array.Clear(pcm,0,pcm.Length);
         while(available>=Packet)
         {
-            mic.GetData(input,read);read=(read+Packet)%mic.samples;available-=Packet;
+            if(!silence)mic.GetData(input,read);
+            read=(read+Packet)%mic.samples;available-=Packet;
             if(outbound.Count>15)continue;
-            for(int i=0;i<Packet;i++)
+            for(int i=0;!silence && i<Packet;i++)
             {
                 short n=(short)(Mathf.Clamp(input[i],-1,1)*32767);
                 pcm[2*i]=(byte)n;pcm[2*i+1]=(byte)(n>>8);
