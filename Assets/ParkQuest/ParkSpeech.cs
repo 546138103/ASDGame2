@@ -6,9 +6,9 @@ public sealed partial class ParkQuest
 {
     enum AfterReply { None, Walk, Hunt, Map, Repair, Lift }
     AfterReply afterReply;
-    float huntRequestedAt;
+    float actionRequestedAt;
     bool confirmingPurchase;
-    bool Crying=>mode==Mode.Talk && who.StartsWith("小美  /") && rounds<4;
+    bool Crying=>InComfort && rounds<ComfortGoal;
     bool NeedsTeam=>heavy && lit && repaired && Distance<=hitRadius;
 
     // Only facts and outcomes go back to the model. Ordinary conversation needs no tool.
@@ -48,20 +48,29 @@ public sealed partial class ParkQuest
             {
                 offer=true;
                 afterReply=AfterReply.Hunt;
-                huntRequestedAt=Time.realtimeSinceStartup;
-                if(call!=null)call.StartingHunt=true;
+                actionRequestedAt=Time.realtimeSinceStartup;
+                if(call!=null)call.FinishingAction=true;
             }
             return new {每只寻宝币=1,寻宝币余额=coins,装备还差=equipped?0:Mathf.Max(0,price-coins),
                 上轮已结算只数=lastCatch,即将开始捉蟋蟀=afterReply==AfterReply.Hunt};
         }
         bool leSpeaking=activeRole==Role.Le;
-        if(leSpeaking && intent==Intent.Map && equipped)afterReply=AfterReply.Map;
+        if(leSpeaking && intent==Intent.Map && equipped)
+        {
+            afterReply=AfterReply.Map;
+            actionRequestedAt=Time.realtimeSinceStartup;
+            if(call!=null)call.FinishingAction=true;
+        }
         if(leSpeaking && intent==Intent.Repair && broken)afterReply=AfterReply.Repair;
         if(!leSpeaking && intent==Intent.Comfort && Crying)
         {
             rounds++;
-            if(rounds>=4)afterReply=AfterReply.Walk;
-            else who="小美  /  陪伴 "+rounds+" / 4";
+            if(rounds>=ComfortGoal)
+            {
+                afterReply=AfterReply.Walk;
+                actionRequestedAt=Time.realtimeSinceStartup;
+                if(call!=null)call.FinishingAction=true;
+            }
         }
         if(intent==Intent.Lift && NeedsTeam && !Crying)
         {
@@ -71,7 +80,7 @@ public sealed partial class ParkQuest
         if(leSpeaking)return new {有寻宝图=equipped,即将看图=afterReply==AfterReply.Map,
             探测仪损坏=broken,即将修理=afterReply==AfterReply.Repair,需要螺丝=required,
             需要搬石头=NeedsTeam,已答应帮忙=askedLe,小美已答应=askedMei};
-        return new {正在哭泣=Crying,安慰进度=rounds,安慰目标=4,需要搬石头=NeedsTeam,
+        return new {正在哭泣=Crying,安慰进度=rounds,安慰目标=ComfortGoal,需要搬石头=NeedsTeam,
             已答应帮忙=askedMei,小乐已答应=askedLe};
     }
 
@@ -87,9 +96,9 @@ public sealed partial class ParkQuest
         if(afterReply==AfterReply.None)return false;
         if(!call.ReplyFinished && call.Failure==null)
         {
-            if(afterReply!=AfterReply.Hunt)return false;
-            float elapsed=Time.realtimeSinceStartup-huntRequestedAt;
-            if(elapsed<4 || (elapsed<15 && !call.WaitingForHuntAudio))return false;
+            if(afterReply!=AfterReply.Hunt && !(InComfort && rounds>=ComfortGoal) && afterReply!=AfterReply.Map)return false;
+            float elapsed=Time.realtimeSinceStartup-actionRequestedAt;
+            if(elapsed<4 || (elapsed<(InComfort?8:15) && !call.WaitingForActionAudio))return false;
         }
         FinishAction();
         return true;
@@ -99,10 +108,8 @@ public sealed partial class ParkQuest
     void FinishAction()
     {
         var action=afterReply;
-        var role=activeRole;
         StopVoice();
         Walk();
-        waitForExit=role==Role.Explorer || role==Role.Trader ? role : NearbyRole;
         switch(action)
         {
             case AfterReply.Hunt:Begin(Mode.Hunt);break;

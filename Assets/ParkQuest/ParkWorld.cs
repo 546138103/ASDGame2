@@ -396,7 +396,7 @@ public sealed partial class ParkQuest
         for(int i=0;i<party.Length;i++)
         {
             bool walk=mode==Mode.Walk && walking[i];
-            party[i].Pose(walk?Mathf.Sin(stride+i*.65f):0,mode==Mode.Talk && i==2 && who.StartsWith("小美  /"),finale);
+            party[i].Pose(walk?Mathf.Sin(stride+i*.65f):0,i==2 && Crying,finale);
         }
     }
 

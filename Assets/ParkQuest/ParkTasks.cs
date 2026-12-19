@@ -14,6 +14,7 @@ public sealed partial class ParkQuest
     bool lastGrip,handDrag,correct,review;
     void Begin(Mode game)
     {
+        StopVoice();
         mode=game;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
         toastUntil=0;
@@ -59,10 +60,12 @@ public sealed partial class ParkQuest
         if(Input.GetKeyDown(KeyCode.Escape) && !review) {LeaveTask();return;}
         if(review)
         {
-            if(Time.time>=answerTime)
+            if(Time.unscaledTime>=answerTime)
             {
-                if(correct) Walk();
-                else {review=false;lastGrip=true;ready=Time.time+.35f;}
+                review=false;
+                nextMap=sinceGear+mapEvery;
+                if(LeMapZone.Contains(Pos))leMapTriggered=true;
+                ReturnToPark(true);
             }
             return;
         }
@@ -100,15 +103,15 @@ public sealed partial class ParkQuest
         {
             for(int i=0;i<16;i++)if(UI.Contains(cells[i],p)){held=i;break;}
         }
-        else if(mode==Mode.Map && atlasRect.Contains(p))
+        else if(mode==Mode.Map && !review && atlasRect.Contains(p))
         {
             answer=p;
             var delta=MapPoint(Pos)-p;
             correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
             review=true;
             AudioClip[] directions={前方,右前方,右方,右后方,后方,左后方,左方,左前方};
-            float duration=correct?MapAudio(思考,答对,directions[Direction]):MapAudio(思考,答错);
-            answerTime=Time.time+Mathf.Max(3.2f,duration+.4f);
+            if(correct)MapAudio(思考,答对,directions[Direction]);else MapAudio(思考,答错);
+            answerTime=Time.unscaledTime+3f;
             if(correct)fx.PlayOneShot(ding);
         }
     }

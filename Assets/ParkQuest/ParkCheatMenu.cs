@@ -5,7 +5,7 @@ using UnityEngine.UI;
 public sealed class ParkCheatMenu : MonoBehaviour
 {
     public TextMeshProUGUI balance;
-    public Button addCoin,close;
+    public Button addCoin,close,comfortMei;
 }
 
 public sealed partial class ParkQuest
@@ -24,7 +24,9 @@ public sealed partial class ParkQuest
             cheatMenu=Instantiate(Resources.Load<ParkCheatMenu>("Park/CheatMenu"),UI.stage,false);
             cheatMenu.addCoin.onClick.AddListener(AddDebugCoin);
             cheatMenu.close.onClick.AddListener(CloseCheatMenu);
+            cheatMenu.comfortMei.onClick.AddListener(TriggerDebugComfort);
         }
+        cheatMenu.comfortMei.interactable=mode!=Mode.Win && mode!=Mode.Reveal;
         cheatMenu.transform.SetAsLastSibling();
         cheatMenu.balance.text=coins.ToString();
         cheatMenu.gameObject.SetActive(true);
@@ -37,6 +39,15 @@ public sealed partial class ParkQuest
         coins++;
         cheatMenu.balance.text=coins.ToString();
         if(mode==Mode.Talk)refreshCoinDialog?.Invoke();
+    }
+
+    void TriggerDebugComfort()
+    {
+        if(!MenuOpen || !enableCheatMenu || mode==Mode.Win || mode==Mode.Reveal)return;
+        CloseCheatMenu();
+        if(mode==Mode.Hunt)LeaveTask();
+        if(!started)started=true;
+        Comfort(true);
     }
 
     void CloseCheatMenu()

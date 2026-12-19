@@ -133,7 +133,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         ping=Chime(780,false); ding=Chime(880,true);
         PrepareWorld();
         PrepareArt();
-        armed=autoMerchantMic;
+        armed=voiceOnStart;
         Intro();
     }
 
@@ -147,11 +147,12 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Help()=>Say("探险手册",poseActive
         ?"左右交替踏步前进，转肩改变方向，回正就停止转向。点击右上角骨架或按 R 重新校准，按 F3 恢复键鼠。"
-        :"C 切换视角，第一人称用鼠标环视，WASD 移动，Tab 切换鼠标。F3 开启踏步体感。E 互动，按 1、2 找伙伴。任务中握拳抓取，张手放下，也可以拖动鼠标。","知道了",started?Walk:Intro);
+        :"靠近商人说你好，喊小乐、小美找伙伴。V 开关语音，E 互动，1、2 找伙伴。C 切换视角，鼠标环视，WASD 移动，Tab 切换鼠标。F3 踏步体感。任务中握拳抓，张手放。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
         introShowing=false;
+        inComfort=false;
         StopVoice();
         if(Playing) { hands.Dispose(); StopMapAudio(); }
         mode=Mode.Talk;
@@ -163,13 +164,15 @@ public sealed partial class ParkQuest : MonoBehaviour
         Speak(clip);
     }
 
-    void Walk()
+    void Walk()=>ReturnToPark(false);
+    void ReturnToPark(bool continueMapAudio)
     {
-        if(listening)StopVoice();
-        if(Playing) { hands.Close(poseActive && poseMovement); StopMapAudio(); }
+        inComfort=false;
+        StopVoice();
+        if(Playing) { hands.Close(poseActive && poseMovement); if(!continueMapAudio)StopMapAudio(); }
         mode=Mode.Walk;
         toastUntil=0;
-        Speak(null);
+        if(!continueMapAudio)Speak(null);
     }
 
     void Note(string t,string clip=null)
@@ -264,19 +267,20 @@ public sealed partial class ParkQuest : MonoBehaviour
         return false;
     }
 
-    void Comfort()
+    const int ComfortGoal=3;
+    bool inComfort;
+    bool InComfort=>inComfort && mode==Mode.Talk;
+    void Comfort(bool debug=false)
     {
-        comforts++; rounds=0;
-        ConsoleMei();
+        if(!debug)
+        {
+            comforts++;
+            if(MeiCryZone.Contains(Pos))meiCryTriggered=true;
+        }
+        rounds=0;
+        Say("小美","怎么一直找不到路呀？我好着急……","开启语音 V",ToggleMic);
+        inComfort=true;
     }
-    static readonly string[] kind={"我会陪着你","别着急，慢慢来","我们一起想办法","你已经很努力了"};
-    void ConsoleMei()
-    {
-        string[] lines={"怎么一直找不到路呀？我好着急……","可是，我怕大家走得太远了。","要是我们又走错了呢？","我刚才都快哭了。"};
-        if(rounds>=4){ Say("小美","谢谢你一直陪着我。我好多啦，我们一起出发吧！","牵手出发",Walk,null,null,"thanks");return; }
-        Say("小美  /  陪伴 "+rounds+" / 4",lines[rounds],kind[rounds],Kind,"快点走吧",()=>{Note("先听听小美的感受，再试着安慰她。");},rounds==0?"cry":null);
-    }
-    void Kind(){ rounds++;ConsoleMei(); }
 
     // Gameplay cues use the current camera heading. The map and its recorded
     // compass clips keep their original north-up coordinate system.
@@ -348,7 +352,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(started && mode!=Mode.Win && mode!=Mode.Reveal)
         {
             elapsed+=Time.deltaTime;
-            if(equipped) sinceGear+=Time.deltaTime;
+            if(equipped && !InComfort) sinceGear+=Time.deltaTime;
         }
         if(listening)
         {
@@ -359,7 +363,7 @@ public sealed partial class ParkQuest : MonoBehaviour
                 if(mode==Mode.Walk)Interact();
                 return;
             }
-            if(afterReply==AfterReply.None && !Crying)
+            if(afterReply==AfterReply.None && !InComfort)
             {
                 if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
                 if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
@@ -374,7 +378,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
         if(mode==Mode.Talk)
         {
-            if(Time.unscaledTime<untilChoice) return;
+            if(InComfort || Time.unscaledTime<untilChoice) return;
             if(Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.Space)||Input.GetKeyDown(KeyCode.Alpha1)) choices[0]?.Invoke();
             else if(Input.GetKeyDown(KeyCode.Alpha2)||Input.GetKeyDown(KeyCode.Escape)) choices[1]?.Invoke();
             return;

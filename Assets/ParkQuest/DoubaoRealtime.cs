@@ -38,7 +38,7 @@ public sealed class DoubaoRealtime : IDisposable
     public string Failure {get; private set;}
     public string Caption {get; private set;}
     public bool AllowInterruption {get;set;}
-    public bool StartingHunt {get;set;}
+    public bool FinishingAction {get;set;}
     // A streaming clip reads ahead of the mixer. An empty queue alone is not audible completion.
     bool Draining
     {
@@ -52,7 +52,7 @@ public sealed class DoubaoRealtime : IDisposable
     }
     bool ProtectSpeech=>!AllowInterruption && (receivingAudio || Draining);
     public bool ReplyFinished=>!replyPending && !Draining;
-    public bool WaitingForHuntAudio=>!receivingAudio && !Draining;
+    public bool WaitingForActionAudio=>!receivingAudio && !Draining;
     public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"对方正在说话    V 关闭语音":
         partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
     public static string Key
@@ -73,13 +73,13 @@ public sealed class DoubaoRealtime : IDisposable
     }
 
     public DoubaoRealtime(AudioSource sink,string key,string prompt,string speaker,
-        ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,string greeting)
+        ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,string greeting,bool comforting=false)
     {
         if(string.IsNullOrWhiteSpace(key))throw new ArgumentException(nameof(key));
         output=sink;
         context=prompt;
         voice=speaker;
-        turns=new NpcTurns(role,act);
+        turns=new NpcTurns(role,act,comforting);
         Caption=this.greeting=greeting;
         socket.Options.Proxy=System.Net.WebRequest.DefaultWebProxy;
         socket.Options.SetRequestHeader("X-Api-Key",key);
@@ -225,7 +225,7 @@ public sealed class DoubaoRealtime : IDisposable
                     partial="";
                     // Capture already suppresses speaker echo. A completed utterance can
                     // arrive while buffered audio is draining and must not be discarded.
-                    if(StartingHunt || string.IsNullOrWhiteSpace(text))break;
+                    if(FinishingAction || string.IsNullOrWhiteSpace(text))break;
                     if(AllowInterruption)while(playback.TryDequeue(out _)){}
                     turns.TraderContext(Caption);
                     turns.Begin((string)msg["item_id"],text);
@@ -286,7 +286,7 @@ public sealed class DoubaoRealtime : IDisposable
         if(position<0){Failure="麦克风不可用";return;}
         int available=(position-read+mic.samples)%mic.samples;
         // Keep the service's 20 ms cadence, but don't send loudspeaker echo as a new turn.
-        bool silence=StartingHunt || ProtectSpeech;
+        bool silence=FinishingAction || ProtectSpeech;
         if(silence)Array.Clear(pcm,0,pcm.Length);
         while(available>=Packet)
         {

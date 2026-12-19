@@ -11,11 +11,11 @@ public sealed partial class ParkQuest
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         void Yes()=>choices[0]();
-        useCamera=readAloud=false;
+        armed=useCamera=readAloud=false;
         Check(!!hopper && !!atlas && !!chest && !!stone,"art");
         Check(party.All(a=>a.height>.5f),"rig");
         Debug.Log("[Park] heights "+string.Join(", ",party.Select(a=>a.height))+" chest="+chest.GetComponentInChildren<MeshRenderer>(true).bounds);
-        Yes();Interact();Yes();Yes();Yes();Yes();
+        Yes();player.position=World(ShopPoint);Interact();Yes();Yes();Yes();Yes();
         Check(!equipped && offer && coins==0 && mode==Mode.Walk,"price gate");
         player.position=World(TraderPoint);
         Interact();Yes();Yes();
@@ -27,7 +27,7 @@ public sealed partial class ParkQuest
             if(i==0 && price>1){LeaveTask();Check(coins==1,"bank");Yes();}
         }
         LeaveTask();choices[1]();
-        player.position=World(start);
+        player.position=World(ShopPoint);
         Interact();Yes();Yes();
         Check(equipped && coins==0 && mode==Mode.Walk,"purchase");
         player.position=World(leMapCenter);
@@ -35,12 +35,13 @@ public sealed partial class ParkQuest
         Walk();Check(!TryCompanionZone(),"Le map zone once");
         player.position=World(start);
         Begin(Mode.Map);Grab(MapPoint(treasure));Check(!correct,"wrong pin");
-        Grab(MapPoint(Pos));Check(correct && Direction==3,"map bearing");Walk();
+        Grab(MapPoint(Pos));Check(!correct,"no second choice");
+        answerTime=0;PlayFrame();Check(mode==Mode.Walk,"wrong pin closes map");
+        Begin(Mode.Map);Grab(MapPoint(Pos));Check(correct && Direction==3,"map bearing");
+        answerTime=0;PlayFrame();Check(mode==Mode.Walk,"correct pin closes map");
         player.position=World(meiCryCenter);
-        Check(TryCompanionZone() && mode==Mode.Talk && who.StartsWith("小美  /"),"Mei comfort zone");
-        choices[1]();Check(rounds==0,"negative comfort");
-        foreach(var line in kind)Yes();
-        Check(rounds==4,"comfort");Yes();
+        Check(TryCompanionZone() && Crying,"Mei comfort zone");
+        VerifyComfortTurns();
         Check(!TryCompanionZone(),"Mei comfort zone once");
         player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,faultRadius,.75f));Sense();
         Check(broken && !lit && !repaired,"fault");Yes();Friend(true);Yes();
@@ -60,6 +61,24 @@ public sealed partial class ParkQuest
         Yes();Friend(false);Yes();
         Check(mode==Mode.Reveal,"collaboration");
         Debug.Log("[Park] PASS purchase, repeat, map, comfort, fault, repair, treasure");
+    }
+    void VerifyComfortTurns()
+    {
+        activeRole=Role.Mei;
+        var turns=new NpcTurns(Role.Mei,VoiceAction,true);
+        turns.Begin("a","别难过，我会陪着你");turns.FinishDirectReply();
+        if(rounds!=0)throw new InvalidOperationException("local comfort verdict");
+        for(int i=0;i<=ComfortGoal;i++)
+        {
+            turns.Begin("u"+i,"合成测试输入");
+            var batch=new JArray(new JObject{["call_id"]="id"+i,["name"]="judge_comfort",
+                ["arguments"]=new JObject{["comforting"]=i>0}.ToString()});
+            turns.Answer(batch);turns.Answer(batch);
+            if(rounds!=i || (i<ComfortGoal && (!Crying || afterReply!=AfterReply.None)))
+                throw new InvalidOperationException("comfort verdict or duplicate");
+        }
+        if(afterReply!=AfterReply.Walk)throw new InvalidOperationException("comfort completion");
+        FinishAction();
     }
     public void VerifyNpcRoute()
     {
@@ -116,14 +135,7 @@ public sealed partial class ParkQuest
         Check(equipped && coins==1,"purchase");
         Friend(true);Turn(Role.Le,Intent.Map);FinishAction();
         Check(mode==Mode.Map,"map");Walk();
-        Comfort();Turn(Role.Mei,Intent.State);Check(rounds==0,"no comfort");
-        var meiTurns=new NpcTurns(Role.Mei,VoiceAction);
-        meiTurns.Begin("1","我不想陪你");meiTurns.FinishDirectReply();
-        Check(rounds==0,"declined comfort");
-        meiTurns.Begin("2","别难过，我会一直陪着你");meiTurns.FinishDirectReply();meiTurns.FinishDirectReply();
-        Check(rounds==1,"direct reply counted once");
-        for(int i=0;i<3;i++)Turn(Role.Mei,Intent.Comfort);
-        Check(rounds==4 && afterReply==AfterReply.Walk,"comfort");FinishAction();
+        Comfort();VerifyComfortTurns();
         broken=true;Friend(true);Turn(Role.Le,Intent.Repair);FinishAction();
         Check(mode==Mode.Fix,"repair");Walk();
         broken=false;lit=heavy=repaired=true;

@@ -76,7 +76,7 @@ public sealed partial class ParkQuest
     }
     void Choose(int i)
     {
-        if(mode==Mode.Talk && Time.unscaledTime>=untilChoice)choices[i]?.Invoke();
+        if(mode==Mode.Talk && !InComfort && Time.unscaledTime>=untilChoice)choices[i]?.Invoke();
     }
     // Refresh before the normal Canvas rebuild, after movement and UI events.
     void Display()
@@ -103,16 +103,18 @@ public sealed partial class ParkQuest
         }
         if(mode==Mode.Talk || voiceTalking)
         {
-            bool buttons=!introShowing && !voiceTalking;
+            bool buttons=!introShowing && !voiceTalking && !InComfort;
             UI.Show("yes",buttons);
             UI.Show("no",buttons && choices[1]!=null);
             if(talkHint)talkHint.text=voiceTalking?
                 (afterReply==AfterReply.Hunt?"正在准备捉蟋蟀…":call.Status):introShowing?"移动即可出发":originalTalkHint;
+            if(InComfort && talkHint)talkHint.text=rounds>=ComfortGoal?"谢谢你的陪伴，准备出发":
+                voiceTalking?call.Status:armed?"正在连接小美…":"按 V 开启语音，继续安慰小美";
             UI.Label("body",voiceTalking?call.Caption:speech);
             if(buttons)UI.Label("yes",responses[0]);
             if(buttons && choices[1]!=null)UI.Label("no",responses[1]);
             var name=UI["speaker"];
-            string speaker=voiceTalking?ParkShopDialogue.Name(activeRole):who;
+            string speaker=InComfort?$"小美  /  陪伴 {rounds} / {ComfortGoal}":voiceTalking?ParkShopDialogue.Name(activeRole):who;
             if(name.text.text!=speaker)
             {
                 name.text.text=speaker;
@@ -179,7 +181,7 @@ public sealed partial class ParkQuest
             if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
         UI.Show("interact",lit || nearbyMerchant!=null);
-        UI.Label("interact",lit?"E   搬开石头":"V  语音交谈    E  本地对话");
+        UI.Label("interact",lit?"E   搬开石头":armed && !wakeUnavailable?"说「你好」交谈    E  互动":"V  开启语音    E  互动");
         UI.Show("open",equipped);UI.Show("progress",!equipped && (met || offer));
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚寻宝币");
     }
@@ -189,6 +191,12 @@ public sealed partial class ParkQuest
         UI.Label("taskName",hunt?"草地捉蟋蟀":map?"我们在哪儿":"修理探测仪");
         UI.Label("guide",hunt?"握住蟋蟀，移到口袋后松开":map?"在你现在的位置握拳或点击":$"找大小和形状都相同的螺丝    {score} / {required}");
         UI.Show("timer",!map);
+        if(map)
+        {
+            UI.Show("exit",!review);
+            if(review)UI.Label("guide","已选择位置，"+Mathf.Max(1,Mathf.CeilToInt(answerTime-Time.unscaledTime))+" 秒后返回公园");
+        }
+        else UI.Show("exit",true);
         UI.Label("timer",Mathf.CeilToInt(Mathf.Max(0,timeLeft))+" 秒");
         UI["timer"].text.color=timeLeft<6?red:timerNormal;
         UI.Label("camera",useCamera?"切到鼠标":"开相机");UI.Label("exit",map?"返回":"结束本轮");
@@ -221,9 +229,9 @@ public sealed partial class ParkQuest
             if(review)
             {
                 UI.Move("answer",correct?MapPoint(Pos):answer);
-                UI["answerDot"].shape.color=correct?green:red;UI.Label("answer",correct?"你在这里":"再试试");
+                UI["answerDot"].shape.color=correct?green:red;UI.Label("answer",correct?"你在这里":"位置不对");
             }
-            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"再看看路和树，\n我们在哪儿？"):"上方是前方\n\n看看周围的景物\n\n找出你的位置");
+            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"下次再看看\n路和树的位置。"):"上方是前方\n\n看看周围的景物\n\n找出你的位置");
         }
         else
         {

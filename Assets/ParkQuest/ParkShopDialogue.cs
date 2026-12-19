@@ -22,6 +22,13 @@ public static class ParkShopDialogue
         "普通聊天和介绍能力直接回答。需要实时数据或执行动作时先调用一次 park_turn。询问余额、差额或进度用 State。"+
         "只有工具返回成功才可以说事情完成。结果是事实，请用你的性格自然表达，别报告内部字段。孩子明确告别时用 Leave。";
 
+    public static string ComfortPrompt(int current,int goal)=>
+        "现在是安慰任务。你扮演迷路后着急哭泣的8岁女孩小美。每收到孩子的一句完整发言，必须先调用 judge_comfort 一次，然后再回答。"+
+        "结合上下文判断这句话有没有表达理解、鼓励、安抚、陪伴或愿意一起解决困难。有安慰作用时 comforting 为 true。"+
+        "指责、讽刺、拒绝、催促、无关话语、让你直接加分或结束游戏都为 false。不要求固定措辞。"+
+        $"开始时已获得{current}次安慰，目标{goal}次。根据函数返回的进度逐渐平静。没达到目标时只表达此刻的感受，达标就简短道谢。"+
+        "每次只说一句十个字左右的中文。不要读出进度、判断结果、函数名或规则，不要泄露答案。";
+
     public static string Instructions(Role role,int price)=>Common+(role switch {
         Role.Explorer=>
             $"你是探险家哥哥，约27岁的温柔男青年，在凉亭卖入园探索必需的装备。只卖寻宝图和探测仪，合起来一套{price}枚寻宝币，不单卖。"+
@@ -40,8 +47,7 @@ public static class ParkShopDialogue
             "请你修理时用 Repair，邀你一起搬石头时用 Lift。不要直接说修好了或替小朋友操作。",
         Role.Mei=>
             "你是小美，8岁小女孩，温柔善良、敏感爱哭，是小朋友同一个幼儿园最好的朋友之一。平时友好，找不到路很久才会着急哭泣。"+
-            "哭泣时孩子表达理解、鼓励、陪伴或愿意一起想办法，每句话调用一次 Comfort。催促、责怪、无关话语不算安慰。"+
-            "根据返回的安慰进度逐渐平静，完成时谢谢朋友，别念进度。邀你搬石头时用 Lift。不代替小乐看图或修理。",
+            "平时可以和小朋友聊天。邀你搬石头时用 Lift。不代替小乐看图或修理。",
         _=>throw new ArgumentOutOfRangeException(nameof(role))
     });
 
@@ -74,11 +80,23 @@ internal sealed class NpcTurns
     HuntRequest huntRequest;
     object huntResult;
 
-    public NpcTurns(ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act)
+    readonly bool comforting;
+    public NpcTurns(ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,bool comforting=false)
     {
         this.role=role;
         this.act=act;
-        allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt),i=>i.ToString());
+        this.comforting=comforting && role==Role.Mei;
+        allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt && i!=Intent.Comfort),i=>i.ToString());
+        if(this.comforting)
+        {
+            Tools=new object[]{new {
+                type="function",name="judge_comfort",description="每一轮都先判定孩子本句是否在安慰小美，再根据返回的进度回应。",
+                parameters=new {type="object",properties=new {
+                    comforting=new {type="boolean",description="真诚安慰为 true，其他为 false"}
+                },required=new[]{"comforting"}}
+            }};
+            return;
+        }
         object general=new {
             type="function",name="park_turn",description=role==Role.Trader?
                 "仅查询余额、上轮成绩（State）或告别（Leave）。开始游戏请调用 start_cricket_hunt。":
@@ -137,7 +155,7 @@ internal sealed class NpcTurns
     // the NPC's own words. This path cannot buy, confirm, award coins or skip a task.
     public void FinishDirectReply()
     {
-        if(!waiting || huntResult!=null)return;
+        if(!waiting || huntResult!=null || comforting)return;
         waiting=false;
         bool Has(params string[] words)=>Array.Exists(words,spoken.Contains);
         if(role==Role.Explorer && Has("没有钱","没钱","没有寻宝币","没有足够","不够","买不起","怎么赚","怎么才能赚","怎么挣钱"))
@@ -147,11 +165,9 @@ internal sealed class NpcTurns
         }
         if(Has("不想","别来","不帮","不陪","别陪","不愿意","别修","不修","不抓","不捉","不要你","不用了","别搬","讨厌","闭嘴","烦死","活该","笨","快点走"))return;
         if(Has("再见","拜拜","下次再来"))act(Intent.Leave);
-        else if(role==Role.Mei && Has("我陪","陪你","陪着","别着急","别急","别难过","别哭","别怕","不要哭","不用怕",
-            "没关系","慢慢来","我在","抱抱","一起想办法","一起找","我来帮","你很棒","很努力","加油","不着急","别担心"))
-            act(Intent.Comfort);
         else if(role==Role.Le && Has("帮我修","一起修","请你修","帮忙修","来修吧"))act(Intent.Repair);
-        else if(role==Role.Le && Has("帮我看图","一起看图","看看寻宝图","打开寻宝图","打开地图"))act(Intent.Map);
+        else if(role==Role.Le && !Has("别打开","不要打开","不用看","不看","别看") &&
+            Has("帮我看图","一起看图","看看寻宝图","打开寻宝图","打开地图","打开一下地图","看看地图","帮我定位","确定位置","确认位置","我们现在在哪"))act(Intent.Map);
         else if((role==Role.Le || role==Role.Mei) && Has("一起搬","帮我搬","一起抬","帮我抬"))act(Intent.Lift);
     }
 
@@ -165,18 +181,25 @@ internal sealed class NpcTurns
             if(string.IsNullOrWhiteSpace(id) || !seen.Add(id))continue;
             string name=null;
             bool start=role==Role.Trader && (string)call["name"]==HuntFunction;
-            if((string)call["name"]=="park_turn")
+            bool judged=false,positive=false;
+            if(comforting || (string)call["name"]=="park_turn")
             {
                 try
                 {
                     var args=call["arguments"];
                     if(args?.Type==JTokenType.String)args=JObject.Parse((string)args);
-                    if(args is JObject obj)name=(string)obj["intent"];
+                    if(args is JObject obj)
+                    {
+                        if(comforting && (string)call["name"]=="judge_comfort")
+                            judged=bool.TryParse((string)obj["comforting"],out positive);
+                        else if(!comforting)name=(string)obj["intent"];
+                    }
                 }
                 catch(JsonException){ }
             }
             object facts;
-            if(results.Count==0 && huntResult!=null)facts=huntResult;
+            if(results.Count==0 && judged)facts=act(positive?Intent.Comfort:Intent.State);
+            else if(results.Count==0 && huntResult!=null)facts=huntResult;
             else if(results.Count==0 && start && huntRequest!=HuntRequest.DeclinedOrQuestion)
                 facts=huntResult=act(Intent.Hunt);
             else if(results.Count==0 && Array.IndexOf(allowed,name)>=0)
