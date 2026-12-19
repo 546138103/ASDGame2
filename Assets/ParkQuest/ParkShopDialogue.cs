@@ -31,7 +31,9 @@ public static class ParkShopDialogue
             "只有追问才说他在凉亭后面的彩棚下。明确要买用 Buy，若需要确认就询问，下一轮明确同意才用 Confirm，拒绝用 Cancel。不能赠送或赊账。",
         Role.Trader=>
             "你是彩棚里的蟋蟀商人，约40岁的成熟男声，风趣幽默，特别喜欢珍贵的蟋蟀。每抓到并装进口袋一只就能得一枚寻宝币，结束时结算。"+
-            "问规则就介绍，不要直接开始。只有孩子主动要求捉蟋蟀、明确同意开始或再来一轮时用 Hunt。不能因为口头说抓到了就发币。",
+            "你可以邀请小朋友捉蟋蟀。孩子说想玩、愿意捉、开始吧、再来一次，或对你的邀请说好、可以、愿意，"+
+            "必须立刻调用无参数函数 start_cricket_hunt。不要再问一遍，不要只口头说开始。"+
+            "调用成功后只用一句简短鼓励，游戏会自动打开。询问规则或奖励只介绍，没答应或拒绝时不要启动。不能因口头说抓到了就发币。",
         Role.Le=>
             "你是小乐，8岁男孩，活泼好动、聪明善良、动手能力强，是小朋友同一个幼儿园最好的朋友之一。像同伴那样说话。"+
             "擅长看寻宝图、修理探测仪。请你带着看图或问路时用 Map，让小朋友自己定位，正确方向由游戏录音给出。"+
@@ -59,21 +61,59 @@ internal sealed class NpcTurns
     readonly HashSet<string> seen=new();
     readonly Func<ParkShopDialogue.Intent,object> act;
     readonly string[] allowed;
-    public readonly object Tool;
+    public readonly object[] Tools;
+    const string HuntFunction="start_cricket_hunt";
+    static readonly object HuntTool=new {
+        type="function",name=HuntFunction,
+        description="打开捉蟋蟀小游戏。孩子明确想玩、同意捉蟋蟀、肯定回答邀请或要求再来一次时，立即调用一次。仅询问规则、报酬或拒绝时不调用。",
+        parameters=new {type="object",properties=new {}}
+    };
     string utterance,spoken;
-    bool waiting,lastWasBuy,mayConfirm;
+    bool waiting,lastWasBuy,mayConfirm,invited;
+    enum HuntRequest { Unclear, DeclinedOrQuestion, Start }
+    HuntRequest huntRequest;
+    object huntResult;
 
     public NpcTurns(ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act)
     {
         this.role=role;
         this.act=act;
-        allowed=Array.ConvertAll(ParkShopDialogue.Actions(role),i=>i.ToString());
-        Tool=new {
-            type="function",name="park_turn",description="查询真实游戏状态或申请执行一个动作。普通聊天不用调用。",
+        allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt),i=>i.ToString());
+        object general=new {
+            type="function",name="park_turn",description=role==Role.Trader?
+                "仅查询余额、上轮成绩（State）或告别（Leave）。开始游戏请调用 start_cricket_hunt。":
+                "查询真实游戏状态或申请执行一个动作。普通聊天不用调用。",
             parameters=new {type="object",properties=new {
                 intent=new {type="string",@enum=allowed}
             },required=new[]{"intent"}}
         };
+        Tools=role==Role.Trader ? new[]{HuntTool,general} : new[]{general};
+    }
+
+    public void TraderContext(string caption)
+    {
+        if(role!=Role.Trader)return;
+        var text=caption??"";
+        bool Has(params string[] words)=>Array.Exists(words,text.Contains);
+        invited=Has("捉","抓","玩","试试","再来","开始","帮忙") &&
+            Has("吗","？","?","愿意","要不要","想不想","好不好","准备好");
+    }
+
+    HuntRequest ClassifyHunt()
+    {
+        var s=System.Text.RegularExpressions.Regex.Replace(spoken,@"[\s\p{P}]","");
+        bool Has(params string[] words)=>Array.Exists(words,s.Contains);
+        if(Has("不想","不愿","不要","不玩","不抓","不捉","不去","别开始","先别","不开始","不用","不了","不帮","还没","没说","先不",
+            "等会","等等","下次","再见","算了","怎么","如何","规则","多少钱","几枚","几个币","多少币","奖励","为什么","在哪","什么时候"))
+            return HuntRequest.DeclinedOrQuestion;
+        if(Has("我要玩","我想玩","我来玩","想试试","想试一试","我要试","一起玩","开始玩","开始捉","开始抓","我要捉","我要抓",
+            "想捉","想抓","帮你捉","帮你抓","我来捉","我来抓","再来一次","再来一轮","再玩一次","再玩一局","开始吧","开始游戏")
+            || s is "开始" or "现在开始" or "捉蟋蟀" or "抓蟋蟀" or "再来" or "再玩")
+            return HuntRequest.Start;
+        if(invited && s is "好" or "好的" or "好啊" or "好呀" or "好哇" or "可以" or "可以呀" or "可以啊"
+            or "行" or "行啊" or "嗯" or "愿意" or "我愿意" or "我愿意啊" or "想" or "想玩" or "准备好了" or "是的" or "没问题")
+            return HuntRequest.Start;
+        return HuntRequest.Unclear;
     }
 
     public void Begin(string id,string transcript)
@@ -81,6 +121,13 @@ internal sealed class NpcTurns
         if(!string.IsNullOrEmpty(id) && id==utterance)return;
         utterance=id;
         spoken=transcript;
+        if(role==Role.Trader)
+        {
+            huntRequest=ClassifyHunt();
+            // Reserve the transition on a clear final transcript. If the model also calls
+            // the tool, acknowledge the same result without starting a second game.
+            huntResult=huntRequest==HuntRequest.Start ? act(Intent.Hunt) : null;
+        }
         mayConfirm=lastWasBuy;
         lastWasBuy=false;
         waiting=true;
@@ -90,7 +137,7 @@ internal sealed class NpcTurns
     // the NPC's own words. This path cannot buy, confirm, award coins or skip a task.
     public void FinishDirectReply()
     {
-        if(!waiting)return;
+        if(!waiting || huntResult!=null)return;
         waiting=false;
         bool Has(params string[] words)=>Array.Exists(words,spoken.Contains);
         if(role==Role.Explorer && Has("没有钱","没钱","没有寻宝币","没有足够","不够","买不起","怎么赚","怎么才能赚","怎么挣钱"))
@@ -106,7 +153,6 @@ internal sealed class NpcTurns
         else if(role==Role.Le && Has("帮我修","一起修","请你修","帮忙修","来修吧"))act(Intent.Repair);
         else if(role==Role.Le && Has("帮我看图","一起看图","看看寻宝图","打开寻宝图","打开地图"))act(Intent.Map);
         else if((role==Role.Le || role==Role.Mei) && Has("一起搬","帮我搬","一起抬","帮我抬"))act(Intent.Lift);
-        else if(role==Role.Trader && Has("开始捉","开始抓","我要捉","我要抓","再来一次","再来一轮"))act(Intent.Hunt);
     }
 
     public string Answer(JArray calls)
@@ -118,13 +164,22 @@ internal sealed class NpcTurns
             string id=(string)call["call_id"];
             if(string.IsNullOrWhiteSpace(id) || !seen.Add(id))continue;
             string name=null;
-            if((string)call["name"]=="park_turn" && call["arguments"]?.Type==JTokenType.String)
+            bool start=role==Role.Trader && (string)call["name"]==HuntFunction;
+            if((string)call["name"]=="park_turn")
             {
-                try{name=(string)JObject.Parse((string)call["arguments"])["intent"];}
+                try
+                {
+                    var args=call["arguments"];
+                    if(args?.Type==JTokenType.String)args=JObject.Parse((string)args);
+                    if(args is JObject obj)name=(string)obj["intent"];
+                }
                 catch(JsonException){ }
             }
             object facts;
-            if(results.Count==0 && Array.IndexOf(allowed,name)>=0)
+            if(results.Count==0 && huntResult!=null)facts=huntResult;
+            else if(results.Count==0 && start && huntRequest!=HuntRequest.DeclinedOrQuestion)
+                facts=huntResult=act(Intent.Hunt);
+            else if(results.Count==0 && Array.IndexOf(allowed,name)>=0)
             {
                 var intent=(Intent)Enum.Parse(typeof(Intent),name);
                 if(intent==Intent.Confirm && !mayConfirm)intent=Intent.State;

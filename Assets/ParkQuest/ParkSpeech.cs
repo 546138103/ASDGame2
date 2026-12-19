@@ -6,6 +6,7 @@ public sealed partial class ParkQuest
 {
     enum AfterReply { None, Walk, Hunt, Map, Repair, Lift }
     AfterReply afterReply;
+    float huntRequestedAt;
     bool confirmingPurchase;
     bool Crying=>mode==Mode.Talk && who.StartsWith("小美  /") && rounds<4;
     bool NeedsTeam=>heavy && lit && repaired && Distance<=hitRadius;
@@ -47,6 +48,8 @@ public sealed partial class ParkQuest
             {
                 offer=true;
                 afterReply=AfterReply.Hunt;
+                huntRequestedAt=Time.realtimeSinceStartup;
+                if(call!=null)call.StartingHunt=true;
             }
             return new {每只寻宝币=1,寻宝币余额=coins,装备还差=equipped?0:Mathf.Max(0,price-coins),
                 上轮已结算只数=lastCatch,即将开始捉蟋蟀=afterReply==AfterReply.Hunt};
@@ -76,6 +79,20 @@ public sealed partial class ParkQuest
     {
         if(equipped || coins<price)return;
         coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
+    }
+
+    // A confirmed hunt should still launch if the service omits the final audio event.
+    bool TryFinishVoiceAction()
+    {
+        if(afterReply==AfterReply.None)return false;
+        if(!call.ReplyFinished && call.Failure==null)
+        {
+            if(afterReply!=AfterReply.Hunt)return false;
+            float elapsed=Time.realtimeSinceStartup-huntRequestedAt;
+            if(elapsed<4 || (elapsed<15 && !call.WaitingForHuntAudio))return false;
+        }
+        FinishAction();
+        return true;
     }
 
     // Do not destroy the speaker while the last line is still in the audio buffer.

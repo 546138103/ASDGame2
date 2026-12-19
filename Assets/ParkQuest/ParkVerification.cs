@@ -2,6 +2,7 @@
 using UnityEngine;
 using System;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using Intent=ParkShopDialogue.Intent;
 using Role=ParkShopDialogue.Role;
 public sealed partial class ParkQuest
@@ -78,10 +79,34 @@ public sealed partial class ParkQuest
         explorer.FinishDirectReply();
         Check(offer && !equipped,"earn clue");
         player.position=World(TraderPoint);
-        Turn(Role.Trader,Intent.Hunt);FinishAction();
+        activeRole=Role.Trader;
+        int starts=0;
+        var traderTurns=new NpcTurns(Role.Trader,intent=>{
+            if(intent==Intent.Hunt)starts++;
+            return VoiceAction(intent);
+        });
+        JArray StartCall(string id)=>new JArray(new JObject{
+            ["call_id"]=id,["name"]="start_cricket_hunt",["arguments"]="{}"});
+        traderTurns.Begin("2","怎么开始抓蟋蟀？");traderTurns.Answer(StartCall("rules"));
+        traderTurns.Begin("3","我不想玩");traderTurns.Answer(StartCall("no"));
+        Check(starts==0 && afterReply==AfterReply.None,"rules and refusal");
+        traderTurns.TraderContext(Opening(Role.Trader));
+        traderTurns.Begin("4","好呀！");
+        Check(starts==1 && afterReply==AfterReply.Hunt,"accept invitation");
+        traderTurns.Answer(StartCall("yes"));traderTurns.Answer(StartCall("yes"));
+        traderTurns.FinishDirectReply();
+        Check(starts==1,"duplicate hunt");
+        FinishAction();
         Check(mode==Mode.Hunt,"hunt");
         score=price+1;LeaveTask();
         Check(coins==price+1 && lastCatch==coins,"reward");
+        activeRole=Role.Trader;
+        var replay=new NpcTurns(Role.Trader,VoiceAction);
+        replay.Begin("5","咱们再去草地上找一回吧！");
+        replay.Answer(StartCall("again"));
+        Check(afterReply==AfterReply.Hunt,"dedicated tool");
+        FinishAction();Check(mode==Mode.Hunt && score==0,"replay");
+        LeaveTask();Check(coins==price+1,"replay reward");
         Turn(Role.Trader,Intent.Leave);FinishAction();
         player.position=World(ShopPoint);
         Turn(Role.Explorer,Intent.Confirm);Check(!equipped,"premature confirmation");

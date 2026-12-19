@@ -106,7 +106,8 @@ public sealed partial class ParkQuest
             bool buttons=!introShowing && !voiceTalking;
             UI.Show("yes",buttons);
             UI.Show("no",buttons && choices[1]!=null);
-            if(talkHint)talkHint.text=voiceTalking?call.Status:introShowing?"移动即可出发":originalTalkHint;
+            if(talkHint)talkHint.text=voiceTalking?
+                (afterReply==AfterReply.Hunt?"正在准备捉蟋蟀…":call.Status):introShowing?"移动即可出发":originalTalkHint;
             UI.Label("body",voiceTalking?call.Caption:speech);
             if(buttons)UI.Label("yes",responses[0]);
             if(buttons && choices[1]!=null)UI.Label("no",responses[1]);

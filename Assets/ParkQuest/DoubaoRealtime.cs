@@ -38,6 +38,7 @@ public sealed class DoubaoRealtime : IDisposable
     public string Failure {get; private set;}
     public string Caption {get; private set;}
     public bool AllowInterruption {get;set;}
+    public bool StartingHunt {get;set;}
     // A streaming clip reads ahead of the mixer. An empty queue alone is not audible completion.
     bool Draining
     {
@@ -51,6 +52,7 @@ public sealed class DoubaoRealtime : IDisposable
     }
     bool ProtectSpeech=>!AllowInterruption && (receivingAudio || Draining);
     public bool ReplyFinished=>!replyPending && !Draining;
+    public bool WaitingForHuntAudio=>!receivingAudio && !Draining;
     public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"对方正在说话    V 关闭语音":
         partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
     public static string Key
@@ -95,7 +97,7 @@ public sealed class DoubaoRealtime : IDisposable
             model="1.2.6.1",instructions=prompt,
             audio=new {input=new {format=new {type="pcm",rate=Rate}},
                 output=new {format=new {type="pcm_s16le",rate=24000},voice=speaker}},
-            tools=new[]{turns.Tool}
+            tools=turns.Tools
         }});
     }
 
@@ -223,8 +225,9 @@ public sealed class DoubaoRealtime : IDisposable
                     partial="";
                     // Capture already suppresses speaker echo. A completed utterance can
                     // arrive while buffered audio is draining and must not be discarded.
-                    if(string.IsNullOrWhiteSpace(text))break;
+                    if(StartingHunt || string.IsNullOrWhiteSpace(text))break;
                     if(AllowInterruption)while(playback.TryDequeue(out _)){}
+                    turns.TraderContext(Caption);
                     turns.Begin((string)msg["item_id"],text);
                     BeginReply();
                     break;
@@ -283,7 +286,7 @@ public sealed class DoubaoRealtime : IDisposable
         if(position<0){Failure="麦克风不可用";return;}
         int available=(position-read+mic.samples)%mic.samples;
         // Keep the service's 20 ms cadence, but don't send loudspeaker echo as a new turn.
-        bool silence=ProtectSpeech;
+        bool silence=StartingHunt || ProtectSpeech;
         if(silence)Array.Clear(pcm,0,pcm.Length);
         while(available>=Packet)
         {
