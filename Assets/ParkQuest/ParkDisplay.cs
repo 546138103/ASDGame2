@@ -15,6 +15,8 @@ public sealed partial class ParkQuest
     Color timerNormal;
     float speakerWidth;
     TMPro.TextMeshProUGUI movementHint;
+    TMPro.TextMeshProUGUI talkHint;
+    string originalTalkHint;
     string thirdPersonHint;
     Vector2 Mouse=>UI.FromScreen(Input.mousePosition);
     Rect pocket=>UI.Area("pocket");
@@ -35,6 +37,8 @@ public sealed partial class ParkQuest
         timerNormal=UI["timer"].text.color;
         speakerWidth=UI["speaker"].rect.rect.width;
         UI.EnsureViewButton();
+        talkHint=UI["talk"].rect.Find("键盘操作提示")?.GetComponent<TMPro.TextMeshProUGUI>();
+        if(talkHint)originalTalkHint=talkHint.text;
         posePanel=Instantiate(Resources.Load<ParkPosePanel>("Park/PoseCalibration"),UI.stage,false);
         posePanel.start.onClick.AddListener(StartPoseCalibration);
         posePanel.preview.onClick.AddListener(StartPoseCalibration);
@@ -82,20 +86,33 @@ public sealed partial class ParkQuest
         UI.Show("tip",note && mode==Mode.Talk);UI.Show("hint",note && mode==Mode.Fix);
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
-        UI.Label("mic",listening?(cloud.Connected?"关闭语音 V":"连接中 V"):"豆包语音 V");
+        if(introShowing)UI.Show("mic",false);
+        UI.Label("mic",merchantRtc && mode==Mode.Walk?(armed?"关闭语音 V":"商人语音 V"):
+            listening?(cloud.Connected?"关闭语音 V":"连接中 V"):"豆包语音 V");
         bool sad=mode==Mode.Talk && who.StartsWith("小美  /");
         UI.Show("tears",sad);
-        if(mode==Mode.Talk)
+        bool rtc=shopCall!=null && mode==Mode.Walk && !calibrating;
+        if(rtc)
         {
-            UI.Label("body",speech);UI.Label("yes",responses[0]);
-            UI.Show("no",choices[1]!=null);
-            if(choices[1]!=null)UI.Label("no",responses[1]);
+            UI.Show("talk",true);UI.Show("hud",false);
+            UI.Show("mic",true);
+        }
+        if(mode==Mode.Talk || rtc)
+        {
+            bool buttons=!introShowing && !rtc;
+            UI.Show("yes",buttons);
+            UI.Show("no",buttons && choices[1]!=null);
+            if(talkHint)talkHint.text=rtc?shopCall.Status:introShowing?"移动即可出发":originalTalkHint;
+            UI.Label("body",rtc?shopCall.Caption:speech);
+            if(buttons)UI.Label("yes",responses[0]);
+            if(buttons && choices[1]!=null)UI.Label("no",responses[1]);
             var name=UI["speaker"];
-            if(name.text.text!=who)
+            string speaker=rtc?"装备商人":who;
+            if(name.text.text!=speaker)
             {
-                name.text.text=who;
+                name.text.text=speaker;
                 name.rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,
-                    Mathf.Max(speakerWidth,name.text.GetPreferredValues(who).x+44));
+                    Mathf.Max(speakerWidth,name.text.GetPreferredValues(speaker).x+44));
             }
             if(sad)
             {
@@ -157,8 +174,9 @@ public sealed partial class ParkQuest
             if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
         UI.Show("interact",lit || nearbyMerchant!=null);
-        UI.Label("interact",lit?"E   搬开石头":nearbyMerchant==shopMerchant?"E   和装备店主说话":"E   和彩棚商人说话");
-        UI.Show("open",equipped);UI.Show("progress",!equipped);
+        UI.Label("interact",lit?"E   搬开石头":nearbyMerchant==shopMerchant?
+            (merchantRtc?"V  语音交谈    E  本地对话":"E   和装备店主说话"):"E   和彩棚商人说话");
+        UI.Show("open",equipped);UI.Show("progress",!equipped && (met || offer));
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚金币");
     }
     void DisplayTask()

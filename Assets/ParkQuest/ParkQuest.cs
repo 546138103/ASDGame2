@@ -121,7 +121,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             return toShop<shopMerchant.radius ? shopMerchant : null;
         }
     }
-    string Mission => !equipped ? (!offer ? "到凉亭问问装备的价格" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
+    string Mission => !equipped ? (!offer ? "到凉亭和装备商人聊一聊" : coins<price?"去彩棚帮商人捉蟋蟀":"回凉亭购买装备")
         : broken?"探测器坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
         : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测器的声音";
 
@@ -132,11 +132,17 @@ public sealed partial class ParkQuest : MonoBehaviour
         ping=Chime(780,false); ding=Chime(880,true);
         PrepareWorld();
         PrepareArt();
+        armed=merchantRtc && autoMerchantMic;
         Intro();
     }
 
-    void Intro()=>Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
-        "一起出发",()=>{started=true;Walk();Speak("start");},"怎么玩",Help,"intro");
+    void Intro()
+    {
+        Say("老师  /  公园寻宝大冒险","老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。",
+            "一起出发",StartExploring,null,null,"intro");
+        introShowing=true;
+        introRemaining=Mathf.Max(1,introSeconds);
+    }
 
     void Help()=>Say("探险手册",poseActive
         ?"左右交替踏步前进，转肩改变方向，回正就停止转向。点击右上角骨架或按 R 重新校准，按 F3 恢复键鼠。"
@@ -144,6 +150,8 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
+        introShowing=false;
+        EndShopCall();
         if(Playing) { hands.Dispose(); StopMapAudio(); }
         mode=Mode.Talk;
         refreshCoinDialog=null;
@@ -322,11 +330,18 @@ public sealed partial class ParkQuest : MonoBehaviour
     {
         if(HandleCheatMenu())
         {
+            EndShopCall();
             if(poseCamera!=null)StopPoseCapture(false);
             return;
         }
-        if(mode==Mode.Walk && HandlePoseCalibration())return;
+        if(introShowing && TickIntro(Time.unscaledDeltaTime,MoveRequested() || Input.GetKeyDown(KeyCode.V) ||
+            Input.GetKeyDown(KeyCode.F3) || Input.GetKeyDown(KeyCode.E)))
+        {
+            if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
+        }
+        if(mode==Mode.Walk && HandlePoseCalibration()){EndShopCall();return;}
         if(Input.GetKeyDown(KeyCode.V) && !Playing) ToggleMic();
+        PumpMerchant();
         PumpVoice();
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
         var phrase=pending;pending=null;
@@ -346,6 +361,13 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
+        if(shopCall!=null)
+        {
+            if(Input.GetKeyDown(KeyCode.Escape)){ToggleMerchant();return;}
+            MoveTeam();
+            if(!AtShop)EndShopCall();
+            return;
+        }
         if(equipped)
         {
             if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}
@@ -405,6 +427,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void OnDestroy()
     {
+        EndShopCall();
         hands.Dispose();
         StopVoice();
         if(ping)Destroy(ping);

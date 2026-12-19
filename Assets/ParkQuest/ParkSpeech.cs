@@ -9,6 +9,7 @@ public sealed partial class ParkQuest
     string pending;
     void ToggleMic()
     {
+        if(merchantRtc && (mode==Mode.Walk || introShowing)){ToggleMerchant();return;}
         if(listening){StopVoice();return;}
         try
         {
