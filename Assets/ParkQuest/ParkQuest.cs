@@ -368,11 +368,11 @@ public sealed partial class ParkQuest : MonoBehaviour
                 if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
                 if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
             }
-            if(mode==Mode.Walk)
+            if(mode==Mode.Walk && activeRole!=ParkShopDialogue.Role.Le && activeRole!=ParkShopDialogue.Role.Mei)
             {
                 if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
                 MoveTeam();
-                if(CurrentRole!=activeRole)StopVoice();
+                if(CurrentRole!=activeRole)ReturnToStandby();
             }
             return;
         }

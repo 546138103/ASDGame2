@@ -80,8 +80,41 @@ public sealed partial class ParkQuest
         if(afterReply!=AfterReply.Walk)throw new InvalidOperationException("comfort completion");
         FinishAction();
     }
+    static void VerifyDialogueTools()
+    {
+        const string original="小乐，你帮我看看地图吧。";
+        int starts=0,actions=0,exits=0;
+        object Act(Intent i)
+        {
+            if(i==Intent.Map)actions++;
+            if(i==Intent.Leave)exits++;
+            return new {ok=true};
+        }
+        var le=new NpcTurns(Role.Le,Act);
+        var standby=new NpcTurns(Role.None,Act,false,(target,intent,text)=>{
+            if(target!=Role.Le || text!=original)throw new InvalidOperationException("lost first utterance");
+            starts++;
+            return le.FirstAction(intent,text);
+        });
+        JArray Tool(string id,string name,string args="{}")=>new JArray(new JObject{
+            ["call_id"]=id,["name"]=name,["arguments"]=args});
+        standby.Begin("1","我觉得小美好可爱");standby.FinishDirectReply();
+        standby.Answer(Tool("invalid","park_turn","{\"intent\":\"Map\"}"));
+        if(starts+actions+exits!=0)throw new InvalidOperationException("standby acted without invitation");
+        standby.Begin("2",original);
+        var start=Tool("open","start_dialogue","{\"target\":\"Le\",\"intent\":\"Map\"}");
+        standby.Answer(start);standby.Answer(start);
+        le.Begin("3","再见");le.FinishDirectReply();
+        if(starts!=1 || actions!=1 || exits!=0)throw new InvalidOperationException("entry, action or local exit");
+        le.Begin("4","我们下次再聊吧");
+        var end=Tool("close","end_dialogue");
+        le.Answer(end);le.Answer(end);
+        if(exits!=1)throw new InvalidOperationException("exit tool");
+    }
+
     public void VerifyNpcRoute()
     {
+        VerifyDialogueTools();
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         void Turn(Role role,Intent intent)
         {

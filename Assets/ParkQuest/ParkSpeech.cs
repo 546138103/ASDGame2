@@ -20,6 +20,8 @@ public sealed partial class ParkQuest
         {
             if(Crying)return new {仍然难过=true,需要陪伴=true};
             afterReply=AfterReply.Walk;
+            actionRequestedAt=Time.realtimeSinceStartup;
+            if(call!=null)call.FinishingAction=true;
             return new {结束对话=true};
         }
         if(activeRole==Role.Explorer)
@@ -36,9 +38,11 @@ public sealed partial class ParkQuest
                 {
                     BuyEquipment();
                     afterReply=AfterReply.Walk;
+                    actionRequestedAt=Time.realtimeSinceStartup;
+                    if(call!=null)call.FinishingAction=true;
                 }
             }
-            return new {售价=price,寻宝币余额=coins,还差=equipped?0:Mathf.Max(0,price-coins),
+            return new {仅出售=ParkShopDialogue.Equipment,整套售价=price,寻宝币余额=coins,还差=equipped?0:Mathf.Max(0,price-coins),
                 已有装备=equipped,等待购买确认=confirmingPurchase,本次成交=afterReply==AfterReply.Walk,
                 已解锁蟋蟀商人线索=offer};
         }
@@ -96,7 +100,7 @@ public sealed partial class ParkQuest
         if(afterReply==AfterReply.None)return false;
         if(!call.ReplyFinished && call.Failure==null)
         {
-            if(afterReply!=AfterReply.Hunt && !(InComfort && rounds>=ComfortGoal) && afterReply!=AfterReply.Map)return false;
+            if(afterReply!=AfterReply.Hunt && afterReply!=AfterReply.Walk && afterReply!=AfterReply.Map)return false;
             float elapsed=Time.realtimeSinceStartup-actionRequestedAt;
             if(elapsed<4 || (elapsed<(InComfort?8:15) && !call.WaitingForActionAudio))return false;
         }
@@ -108,6 +112,11 @@ public sealed partial class ParkQuest
     void FinishAction()
     {
         var action=afterReply;
+        if(action==AfterReply.Walk && call!=null && call.Failure==null && armed)
+        {
+            ReturnToStandby();
+            return;
+        }
         StopVoice();
         Walk();
         switch(action)

@@ -1,14 +1,12 @@
 using System;
 using UnityEngine;
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-using UnityEngine.Windows.Speech;
-#endif
+using Intent=ParkShopDialogue.Intent;
 using Role=ParkShopDialogue.Role;
 
 public sealed partial class ParkQuest
 {
     [Header("豆包 3.0 · 实时语音")]
-    [InspectorName("默认启用语音"),Tooltip("探索时在本机识别招呼和伙伴名字。进入对话后使用豆包语音，可能产生费用。")]
+    [InspectorName("默认启用语音"),Tooltip("探索和交谈时持续向豆包发送麦克风音频，可能产生费用。按 V 关闭。")]
     public bool voiceOnStart=true;
     [InspectorName("允许插话"),Tooltip("外放时建议关闭，戴耳机时可开启。")]
     public bool allowMerchantInterruption;
@@ -26,68 +24,15 @@ public sealed partial class ParkQuest
     bool armed,introShowing;
     float introRemaining;
     Role activeRole;
-    string wakePhrase;
-    bool wakeUnavailable;
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-    KeywordRecognizer wakeListener;
-    static readonly string[] wakeWords={"你好","您好","你好呀","哈喽","嗨","你好啊","探险家哥哥你好","蟋蟀商人你好",
-        "你好探险家哥哥","你好蟋蟀商人","探险家哥哥你好呀","蟋蟀商人你好呀",
-        "小乐","小乐小乐","小乐你好","你好小乐","小美","小美小美","小美你好","你好小美"};
-    void HeardWakeWord(PhraseRecognizedEventArgs evt)=>System.Threading.Interlocked.Exchange(ref wakePhrase,evt.text);
-#endif
-    void StopWake()
-    {
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-        if(wakeListener!=null)
-        {
-            wakeListener.OnPhraseRecognized-=HeardWakeWord;
-            if(wakeListener.IsRunning)wakeListener.Stop();
-            wakeListener.Dispose();
-            wakeListener=null;
-        }
-#endif
-        System.Threading.Interlocked.Exchange(ref wakePhrase,null);
-    }
-
-    void ListenForGreeting()
-    {
-        if(wakeUnavailable || voice.isPlaying)return;
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-        if(wakeListener!=null)return;
-        try
-        {
-            if(PhraseRecognitionSystem.isSupported)
-            {
-                wakeListener=new KeywordRecognizer(wakeWords,ConfidenceLevel.Medium);
-                wakeListener.OnPhraseRecognized+=HeardWakeWord;
-                wakeListener.Start();
-                if(wakeListener.IsRunning)return;
-            }
-        }
-        catch(Exception){ /* Keyboard access stays available without Windows speech. */ }
-        StopWake();
-#endif
-        wakeUnavailable=true;
-        Note("本机语音唤醒不可用，按 E 互动，1、2 找伙伴");
-    }
-
-    Role WakeTarget(string phrase)
-    {
-        if(string.IsNullOrEmpty(phrase) || mode!=Mode.Walk || Calibrating || MenuOpen || !armed)return Role.None;
-        if(phrase.Contains("小乐"))return Role.Le;
-        if(phrase.Contains("小美"))return Role.Mei;
-        var nearby=NearbyRole;
-        if(phrase.Contains("探险家哥哥") && nearby!=Role.Explorer || phrase.Contains("蟋蟀商人") && nearby!=Role.Trader)return Role.None;
-        return phrase.Contains("你好") || phrase is "您好" or "哈喽" or "嗨"
-            ? nearby : Role.None;
-    }
-    bool listening=>call!=null;
+    Role standbyMerchant;
+    bool listening=>call!=null && activeRole!=Role.None;
     Role NearbyRole=>NearbyMerchant==shopMerchant?Role.Explorer:NearbyMerchant==traderMerchant?Role.Trader:Role.None;
     Role CurrentRole
     {
         get
         {
-            if(mode==Mode.Walk && !Calibrating)return NearbyRole;
+            if(mode==Mode.Walk && !Calibrating)
+                return activeRole is Role.Le or Role.Mei ? activeRole : NearbyRole;
             if(mode!=Mode.Talk || introShowing || string.IsNullOrEmpty(who))return Role.None;
             if(who.StartsWith("小美"))return Role.Mei;
             if(who.StartsWith("小乐"))return Role.Le;
@@ -125,12 +70,13 @@ public sealed partial class ParkQuest
         Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.RightArrow);
 
     string SpeakerVoice(Role role)=>role switch {
-        Role.Explorer=>explorerVoice,Role.Trader=>traderVoice,
+        Role.None or Role.Explorer=>explorerVoice,Role.Trader=>traderVoice,
         Role.Le=>leVoice,Role.Mei=>meiVoice,_=>throw new ArgumentException(nameof(role))
     };
 
     string VoicePrompt(Role role)
     {
+        if(role==Role.None)return ParkShopDialogue.Standby(standbyMerchant);
         var prompt=ParkShopDialogue.Instructions(role,price);
         if(role==Role.Mei && Crying)return ParkShopDialogue.ComfortPrompt(rounds,ComfortGoal);
         if(role==Role.Mei)prompt+="现在心情平静，可以和朋友聊天。";
@@ -167,7 +113,6 @@ public sealed partial class ParkQuest
 
     void StopVoice()
     {
-        StopWake();
         var old=call;
         call=null;
         activeRole=Role.None;
@@ -179,7 +124,6 @@ public sealed partial class ParkQuest
     void ToggleMic()
     {
         armed=!armed;
-        wakeUnavailable=false;
         if(!armed)
         {
             StopVoice();
@@ -192,7 +136,33 @@ public sealed partial class ParkQuest
             armed=false;
             Note("未配置豆包语音密钥，可用本地对话");
         }
-        else if(CurrentRole==Role.None)Note("靠近商人说你好，或喊小乐、小美");
+        else Note("豆包正在聆听，按 V 关闭语音");
+    }
+
+    object StartDialogue(Role target,Intent intent,string original)
+    {
+        // Check proximity again when the server replies. The player may have moved.
+        if(call==null || listening || mode!=Mode.Walk || Calibrating || MenuOpen ||
+            target==Role.None || (target!=Role.Le && target!=Role.Mei && target!=NearbyRole))
+            return new {已开启=false,原因="角色不可交互，保持待机"};
+        activeRole=target;
+        var prompt=VoicePrompt(target);
+        call.ChangeRole(target,prompt,SpeakerVoice(target));
+        object facts=call.FirstAction(intent,original);
+        // The first response can still use the pre-update instructions on the server.
+        return new {已开启=true,角色=ParkShopDialogue.Name(target),角色设定=prompt,孩子的原话=original,
+            游戏状态=facts,要求="你已进入角色，直接回答孩子这句话，不要求重复。已执行的请求不要再调用。"};
+    }
+
+    void ReturnToStandby()
+    {
+        activeRole=Role.None;
+        confirmingPurchase=false;
+        afterReply=AfterReply.None;
+        mode=Mode.Walk;
+        inComfort=false;
+        standbyMerchant=NearbyRole;
+        call.ChangeRole(Role.None,VoicePrompt(Role.None),SpeakerVoice(Role.None));
     }
 
     void PumpVoice()
@@ -202,36 +172,43 @@ public sealed partial class ParkQuest
             Walk();
             return;
         }
-        if(!armed || !Application.isFocused || (mode==Mode.Walk && Calibrating))
+        if(!armed || !Application.isFocused || MenuOpen || (mode==Mode.Walk && Calibrating))
         {
-            StopVoice();
+            if(call!=null)StopVoice();
             return;
         }
-        var role=CurrentRole;
-        if(listening && role!=activeRole)StopVoice();
-        if(mode==Mode.Walk && !listening)
+        if(mode!=Mode.Walk && CurrentRole==Role.None)
         {
-            ListenForGreeting();
-            role=WakeTarget(System.Threading.Interlocked.Exchange(ref wakePhrase,null));
-            if(role==Role.None)return;
-            StopWake();
-            if(role==Role.Le || role==Role.Mei)Friend(role==Role.Le);
+            if(call!=null)StopVoice();
+            return;
         }
-        else if(role==Role.None){StopWake();return;}
         try
         {
-            if(!listening)
+            if(mode==Mode.Walk)
             {
-                StopMapAudio();
-                activeRole=role;
+                if(listening && activeRole!=CurrentRole)ReturnToStandby();
+                if(!listening && voice.isPlaying)
+                {
+                    if(call!=null)StopVoice();
+                    return;
+                }
+                if(call!=null && !listening && standbyMerchant!=NearbyRole)ReturnToStandby();
+            }
+            else if(call!=null && activeRole!=CurrentRole)StopVoice();
+            if(call==null)
+            {
+                standbyMerchant=NearbyRole;
+                activeRole=mode==Mode.Walk?Role.None:CurrentRole;
+                if(activeRole!=Role.None)StopMapAudio();
                 if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
-                call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(role),SpeakerVoice(role),
-                    role,VoiceAction,Opening(role),Crying);
+                call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(activeRole),SpeakerVoice(activeRole),
+                    activeRole,VoiceAction,activeRole==Role.None?null:Opening(activeRole),Crying,StartDialogue);
             }
             call.AllowInterruption=allowMerchantInterruption && afterReply==AfterReply.None;
-            call.Tick(SpeakerVoice(role));
+            call.Tick(SpeakerVoice(activeRole));
             if(TryFinishVoiceAction())return;
             if(call.Failure==null)return;
+            if(call.StandbyExpired){StopVoice();return;}
             Note(call.Failure+"，可用本地对话");
         }
         catch(Exception e){Note("语音启动失败，可用本地对话");Debug.LogWarning("豆包语音 "+e.GetType().Name);}

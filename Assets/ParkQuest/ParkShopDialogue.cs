@@ -15,12 +15,30 @@ public static class ParkShopDialogue
         Role.Explorer=>"探险家哥哥",Role.Trader=>"蟋蟀商人",Role.Le=>"小乐",Role.Mei=>"小美",_=>""
     };
 
+    public const string Equipment="寻宝图和探测仪";
+
+    public static string Standby(Role nearby)
+    {
+        string merchant=nearby switch {
+            Role.Explorer=>"附近的商人是探险家哥哥（Explorer），他只卖"+Equipment+"。直接问好、询问商品或购买也算向他搭话。",
+            Role.Trader=>"附近的商人是蟋蟀商人（Trader），请孩子捉蟋蟀，每只奖励一枚寻宝币。直接问好或要求捉蟋蟀也算向他搭话。",
+            _=>"附近没有商人。"
+        };
+        return "现在是公园游戏的待机阶段。只判断孩子最新一句话在对谁说，忽略旧对话和上一位角色。"+
+            "随时能呼唤同伴小乐（Le）、小美（Mei）。"+merchant+
+            "明确叫名字、呼唤、问候可交互角色或向对方提出请求时，必须调用 start_dialogue 一次，带上角色和整句的请求。"+
+            "名字和问题在同一句时直接办理请求。例如小乐你帮我看看地图，target=Le、intent=Map。"+
+            "只提及角色、评价角色、自言自语、跟父母说话、目标不在附近、含糊或环境音都不要开启对话，保持安静。"+
+            "例如我觉得小美很可爱不是呼唤。不要回答或追问。工具确认成功后，严格遵守工具提供的角色设定和游戏状态，用一两句中文回应孩子原话，不能让孩子重说。";
+    }
+
     const string Common=
         "公园寻宝游戏。只扮演自己的角色，像当面聊天一样用一两句简短自然的中文回应小朋友。不读标签、工具名或数据结构。"+
         "结合上下文理解孩子的短句。只回应当下问题，不抢答、不替孩子做选择，不泄露宝藏位置或正确方向。"+
         "跑题时温和回应并引回角色能做的事，不编造商品、物品、价格、奖励或故事。不要索取个人信息。"+
         "普通聊天和介绍能力直接回答。需要实时数据或执行动作时先调用一次 park_turn。询问余额、差额或进度用 State。"+
-        "只有工具返回成功才可以说事情完成。结果是事实，请用你的性格自然表达，别报告内部字段。孩子明确告别时用 Leave。";
+        "只有工具返回成功才可以说事情完成。结果是事实，请用你的性格自然表达，别报告内部字段。"+
+        "孩子明确告别、表示聊完了或要离开时，必须先调用 end_dialogue，然后只简短道别。单纯感谢、拒绝购买或讨论别人的告别不代表要结束。";
 
     public static string ComfortPrompt(int current,int goal)=>
         "现在是安慰任务。你扮演迷路后着急哭泣的8岁女孩小美。每收到孩子的一句完整发言，必须先调用 judge_comfort 一次，然后再回答。"+
@@ -31,7 +49,7 @@ public static class ParkShopDialogue
 
     public static string Instructions(Role role,int price)=>Common+(role switch {
         Role.Explorer=>
-            $"你是探险家哥哥，约27岁的温柔男青年，在凉亭卖入园探索必需的装备。只卖寻宝图和探测仪，合起来一套{price}枚寻宝币，不单卖。"+
+            $"你是探险家哥哥，约27岁的温柔男青年，在凉亭卖入园探索必需的装备。只卖{Equipment}，合起来一套{price}枚寻宝币，不单卖。"+
             "寻宝图帮大家认路，探测仪越靠近宝藏响声越快。只打招呼时不主动介绍整套装备。"+
             "问价格用 Price，不默认孩子要买。孩子说钱不够、问怎么赚钱用 ShortOfMoney。"+
             "只有余额不足，且孩子说钱不够、问怎么赚钱或尝试购买时，才提示：有位蟋蟀商人在寻找珍贵的蟋蟀，或许你们可以去帮帮他，得到寻宝币哦。"+
@@ -68,6 +86,20 @@ internal sealed class NpcTurns
     readonly Func<ParkShopDialogue.Intent,object> act;
     readonly string[] allowed;
     public readonly object[] Tools;
+    readonly Func<Role,Intent,string,object> enter;
+    public bool Standby=>role==Role.None;
+    static readonly object StartTool=new {
+        type="function",name="start_dialogue",
+        description="孩子明确向可交互角色搭话时调用。第一句话就提了请求必须同时识别请求，不能要求重复。提及角色但不是跟他说话时不要调用。",
+        parameters=new {type="object",properties=new {
+            target=new {type="string",@enum=new[]{"Explorer","Trader","Le","Mei"},description="探险家哥哥 Explorer，蟋蟀商人 Trader，小乐 Le，小美 Mei"},
+            intent=new {type="string",@enum=new[]{"State","Price","ShortOfMoney","Buy","Hunt","Map","Repair","Lift"},
+                description="打招呼、询问商品或闲聊 State，问价格 Price，没钱 ShortOfMoney，明确要买 Buy，明确要捉蟋蟀 Hunt，请看地图或定位 Map，修理 Repair，搬石头 Lift"}
+        },required=new[]{"target","intent"}}
+    };
+    static readonly object EndTool=new {
+        type="function",name="end_dialogue",description="孩子在结束本次交流、道别或说要离开时调用。不要仅靠口头告别。",parameters=new {type="object",properties=new {}}
+    };
     const string HuntFunction="start_cricket_hunt";
     static readonly object HuntTool=new {
         type="function",name=HuntFunction,
@@ -81,12 +113,14 @@ internal sealed class NpcTurns
     object huntResult;
 
     readonly bool comforting;
-    public NpcTurns(ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,bool comforting=false)
+    public NpcTurns(Role role,Func<Intent,object> act,bool comforting=false,Func<Role,Intent,string,object> enter=null)
     {
         this.role=role;
         this.act=act;
+        this.enter=enter;
         this.comforting=comforting && role==Role.Mei;
-        allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt && i!=Intent.Comfort),i=>i.ToString());
+        allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt && i!=Intent.Comfort && i!=Intent.Leave),i=>i.ToString());
+        if(Standby){Tools=new[]{StartTool};return;}
         if(this.comforting)
         {
             Tools=new object[]{new {
@@ -99,13 +133,24 @@ internal sealed class NpcTurns
         }
         object general=new {
             type="function",name="park_turn",description=role==Role.Trader?
-                "仅查询余额、上轮成绩（State）或告别（Leave）。开始游戏请调用 start_cricket_hunt。":
+                "仅查询余额、上轮成绩（State）。开始游戏请调用 start_cricket_hunt。":
                 "查询真实游戏状态或申请执行一个动作。普通聊天不用调用。",
             parameters=new {type="object",properties=new {
                 intent=new {type="string",@enum=allowed}
             },required=new[]{"intent"}}
         };
-        Tools=role==Role.Trader ? new[]{HuntTool,general} : new[]{general};
+        Tools=role==Role.Trader ? new[]{HuntTool,general,EndTool} : new[]{general,EndTool};
+    }
+
+    public object FirstAction(Intent intent,string original)
+    {
+        // A first utterance can request a purchase, never confirm one or award progress.
+        if(intent is Intent.Confirm or Intent.Cancel or Intent.Leave or Intent.Comfort ||
+            Array.IndexOf(ParkShopDialogue.Actions(role),intent)<0)intent=Intent.State;
+        spoken=original;
+        if(intent==Intent.Hunt && ClassifyHunt()==HuntRequest.DeclinedOrQuestion)intent=Intent.State;
+        lastWasBuy=intent==Intent.Buy;
+        return act(intent);
     }
 
     public void TraderContext(string caption)
@@ -155,7 +200,7 @@ internal sealed class NpcTurns
     // the NPC's own words. This path cannot buy, confirm, award coins or skip a task.
     public void FinishDirectReply()
     {
-        if(!waiting || huntResult!=null || comforting)return;
+        if(!waiting || huntResult!=null || comforting || Standby)return;
         waiting=false;
         bool Has(params string[] words)=>Array.Exists(words,spoken.Contains);
         if(role==Role.Explorer && Has("没有钱","没钱","没有寻宝币","没有足够","不够","买不起","怎么赚","怎么才能赚","怎么挣钱"))
@@ -164,8 +209,7 @@ internal sealed class NpcTurns
             return;
         }
         if(Has("不想","别来","不帮","不陪","别陪","不愿意","别修","不修","不抓","不捉","不要你","不用了","别搬","讨厌","闭嘴","烦死","活该","笨","快点走"))return;
-        if(Has("再见","拜拜","下次再来"))act(Intent.Leave);
-        else if(role==Role.Le && Has("帮我修","一起修","请你修","帮忙修","来修吧"))act(Intent.Repair);
+        if(role==Role.Le && Has("帮我修","一起修","请你修","帮忙修","来修吧"))act(Intent.Repair);
         else if(role==Role.Le && !Has("别打开","不要打开","不用看","不看","别看") &&
             Has("帮我看图","一起看图","看看寻宝图","打开寻宝图","打开地图","打开一下地图","看看地图","帮我定位","确定位置","确认位置","我们现在在哪"))act(Intent.Map);
         else if((role==Role.Le || role==Role.Mei) && Has("一起搬","帮我搬","一起抬","帮我抬"))act(Intent.Lift);
@@ -182,7 +226,10 @@ internal sealed class NpcTurns
             string name=null;
             bool start=role==Role.Trader && (string)call["name"]==HuntFunction;
             bool judged=false,positive=false;
-            if(comforting || (string)call["name"]=="park_turn")
+            string function=(string)call["name"];
+            Role target=Role.None;
+            Intent first=Intent.State;
+            if(Standby || comforting || function=="park_turn")
             {
                 try
                 {
@@ -190,7 +237,12 @@ internal sealed class NpcTurns
                     if(args?.Type==JTokenType.String)args=JObject.Parse((string)args);
                     if(args is JObject obj)
                     {
-                        if(comforting && (string)call["name"]=="judge_comfort")
+                        if(Standby && function=="start_dialogue")
+                        {
+                            if(!Enum.TryParse((string)obj["target"],out target) || !Enum.IsDefined(typeof(Role),target))target=Role.None;
+                            if(!Enum.TryParse((string)obj["intent"],out first))first=Intent.State;
+                        }
+                        else if(comforting && function=="judge_comfort")
                             judged=bool.TryParse((string)obj["comforting"],out positive);
                         else if(!comforting)name=(string)obj["intent"];
                     }
@@ -198,7 +250,11 @@ internal sealed class NpcTurns
                 catch(JsonException){ }
             }
             object facts;
-            if(results.Count==0 && judged)facts=act(positive?Intent.Comfort:Intent.State);
+            if(results.Count==0 && Standby && target!=Role.None && enter!=null)
+                facts=enter(target,first,spoken);
+            else if(results.Count==0 && !Standby && !comforting && function=="end_dialogue")
+                facts=act(Intent.Leave);
+            else if(results.Count==0 && judged)facts=act(positive?Intent.Comfort:Intent.State);
             else if(results.Count==0 && huntResult!=null)facts=huntResult;
             else if(results.Count==0 && start && huntRequest!=HuntRequest.DeclinedOrQuestion)
                 facts=huntResult=act(Intent.Hunt);
