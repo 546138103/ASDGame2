@@ -26,7 +26,8 @@ public sealed partial class ParkQuest
     readonly Collider[] nearby=new Collider[32];
     Transform stone,chest;
     Actor[] party;
-    float stride,limitTime;
+    float stride;
+    ParkEntrance entrance;
     Vector3 movement;
     class Actor
     {
@@ -84,6 +85,7 @@ public sealed partial class ParkQuest
         view.clearFlags=CameraClearFlags.SolidColor;
         view.backgroundColor=new Color32(148,190,132,255);
         PrepareObstacles();
+        entrance=new ParkEntrance(transform);
         stone=Prop("Stone");chest=Prop("Chest");
         chest.gameObject.SetActive(false);
     }
@@ -329,19 +331,12 @@ public sealed partial class ParkQuest
         var step=new Vector2(travel.x,travel.z)*(speed*dt);
         if(poseActive)step*=poseSettings.speedScale;
         Vector2 want=p+step;
-        if(!equipped)
-        {
-            want=new Vector2(Mathf.Clamp(want.x,-31.5f,-20),Mathf.Clamp(want.y,12.65f,28.5f));
-            if((want-p-step).sqrMagnitude>.000001f && Time.time>limitTime)
-            {
-                limitTime=Time.time+4;
-                Note("老师说过，没有装备不可以进行探险的。","limit");
-            }
-        }
+        if(!equipped)want=entrance.Clamp(want);
         if(Free(new Vector2(want.x,p.y)))p.x=want.x;
         if(Free(new Vector2(p.x,want.y)))p.y=want.y;
         var old=player.position;
         player.position=World(p);
+        if(!equipped && entrance.Approach(p,step) && thought==null)Thought(LimitThought);
         movement=player.position-old;
         stride+=movement.magnitude*4.8f;
         if(InFirstPerson)UpdateWalkBlend(movement.magnitude,dt);
@@ -403,6 +398,7 @@ public sealed partial class ParkQuest
     void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
     void OnDisable()
     {
+        entrance?.Hide();
         StopVoice();
         hands.Dispose();
         if(posePanel)posePanel.gameObject.SetActive(false);
@@ -416,7 +412,10 @@ public sealed partial class ParkQuest
 
     void AfterCameraUpdate(CinemachineBrain brain)
     {
-        if(party==null || MenuOpen || brain.OutputCamera!=view || InFirstPerson)return;
+        if(party==null || brain.OutputCamera!=view)return;
+        if(equipped || MenuOpen || mode!=Mode.Walk || listening || Calibrating)entrance?.Hide();
+        else entrance?.Draw(Pos,view.transform,InFirstPerson);
+        if(MenuOpen || InFirstPerson)return;
         if(!walking[0] && idleTime>=idleTurnDelay)
         {
             for(int i=0;i<party.Length;i++)

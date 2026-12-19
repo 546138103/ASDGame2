@@ -21,6 +21,13 @@ public sealed partial class ParkQuest
             TickThought(0,true);
         }
         Check(started && mode==Mode.Walk,"opening closes");
+        var exit=entrance.Clamp(new Vector2(-26f,10f));
+        player.position=World(exit+Vector2.up*.1f);
+        MoveInDirection(Vector2.down,.16f);
+        Check(Vector2.Distance(Pos,exit)<.001f && thought==LimitThought && mode==Mode.Walk,"equipment boundary");
+        thoughtRemaining=.01f;TickThought(.02f,false);
+        MoveInDirection(Vector2.down,.16f);
+        Check(thought==null,"holding against boundary must not repeat the thought");
         player.position=World(ShopPoint);Interact();Yes();Yes();Yes();Yes();
         Check(!equipped && offer && coins==0 && mode==Mode.Walk,"price gate");
         player.position=World(TraderPoint);
@@ -36,6 +43,9 @@ public sealed partial class ParkQuest
         player.position=World(ShopPoint);
         Interact();Yes();Yes();
         Check(equipped && coins==0 && mode==Mode.Walk,"purchase");
+        player.position=World(exit);
+        MoveInDirection(Vector2.down,.1f);
+        Check(Pos.y<exit.y && thought==null,"equipment opens path");
         player.position=World(leMapCenter);
         Check(TryCompanionZone() && mode==Mode.Map,"Le map zone");
         Walk();Check(!TryCompanionZone(),"Le map zone once");

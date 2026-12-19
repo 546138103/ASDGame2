@@ -140,7 +140,8 @@ public sealed partial class ParkQuest : MonoBehaviour
         Intro();
     }
 
-    const string IntroThought="老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队，先到凉亭看看装备吧。";
+    const string IntroThought="老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队去寻宝吧！";
+    const string LimitThought="老师说过，没有装备不可以探险哦！";
     const string FaultThought="呀，探测仪怎么不亮了？是不是坏了？";
     const string StoneThought="呀，石头太重我搬不动";
     [Min(1),InspectorName("心声最短显示时间（秒）")] public float thoughtSeconds=3.5f;
@@ -163,7 +164,8 @@ public sealed partial class ParkQuest : MonoBehaviour
             {
                 string path=UnityEditor.AssetDatabase.GUIDToAssetPath(id);
                 string key=ThoughtKey(System.IO.Path.GetFileNameWithoutExtension(path));
-                if(key!=ThoughtKey(IntroThought) && key!=ThoughtKey(FaultThought) && key!=ThoughtKey(StoneThought))continue;
+                if(key!=ThoughtKey(IntroThought) && key!=ThoughtKey(LimitThought) &&
+                    key!=ThoughtKey(FaultThought) && key!=ThoughtKey(StoneThought))continue;
                 var clip=UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(path);
                 if(clip)clips.Add(clip);
             }
@@ -546,6 +548,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void OnDestroy()
     {
+        entrance?.Dispose();
         hands.Dispose();
         StopVoice();
         if(ping)Destroy(ping);
