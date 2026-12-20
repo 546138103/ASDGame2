@@ -263,6 +263,31 @@ public sealed class DoubaoRealtime : IDisposable
         for(int j=0;j+1<audio.Length;j+=2)playback.Enqueue((short)(audio[j]|audio[j+1]<<8)/32768f);
     }
 
+#if UNITY_EDITOR
+    // 独立于原有摘要日志。原始下行消息包含转写和整段 Base64 音频，仅在本次编辑器会话中按需开启。
+    const string JsonMenu="Park Quest/豆包原始 JSON（本次会话）";
+    const string JsonFlag="ParkQuest.DoubaoRawJson";
+    static bool ShowRawJson=>UnityEditor.SessionState.GetBool(JsonFlag,false);
+
+    [UnityEditor.MenuItem(JsonMenu)]
+    static void ToggleRawJson()
+    {
+        UnityEditor.SessionState.SetBool(JsonFlag,!ShowRawJson);
+        Debug.Log(ShowRawJson?"已开启豆包原始 JSON，转写和回复音频会写入 Editor.log，正式采集前请关闭。":"已关闭豆包原始 JSON。");
+    }
+
+    [UnityEditor.MenuItem(JsonMenu,true)]
+    static bool CheckRawJson(){UnityEditor.Menu.SetChecked(JsonMenu,ShowRawJson);return true;}
+
+    static void LogRawJson(JObject msg)
+    {
+        // closed 是 Run 在本地生成的断线标记。豆包发来的 session.closed 仍需显示。
+        if(!ShowRawJson || (string)msg["type"]=="closed")return;
+        Debug.LogFormat(LogType.Log,LogOption.NoStacktrace,null,"[豆包原始JSON] {0}\n{1}",
+            (string)msg["type"],msg.ToString(Formatting.Indented));
+    }
+#endif
+
     public void Tick(string speaker)
     {
         ProcessEvents(speaker);
@@ -287,6 +312,9 @@ public sealed class DoubaoRealtime : IDisposable
         while(inbound.TryDequeue(out var raw))
         {
             var msg=JObject.Parse(raw);
+#if UNITY_EDITOR
+            LogRawJson(msg);
+#endif
             string type=(string)msg["type"];
             switch(type)
             {
