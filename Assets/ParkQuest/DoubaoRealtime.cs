@@ -264,7 +264,7 @@ public sealed class DoubaoRealtime : IDisposable
     }
 
 #if UNITY_EDITOR
-    // 独立于原有摘要日志。原始下行消息包含转写和整段 Base64 音频，仅在本次编辑器会话中按需开启。
+    // 独立于原有摘要日志。只记录可读的下行事件，跳过 Base64 音频分块，仅在本次编辑器会话中按需开启。
     const string JsonMenu="Park Quest/豆包原始 JSON（本次会话）";
     const string JsonFlag="ParkQuest.DoubaoRawJson";
     static bool ShowRawJson=>UnityEditor.SessionState.GetBool(JsonFlag,false);
@@ -273,7 +273,7 @@ public sealed class DoubaoRealtime : IDisposable
     static void ToggleRawJson()
     {
         UnityEditor.SessionState.SetBool(JsonFlag,!ShowRawJson);
-        Debug.Log(ShowRawJson?"已开启豆包原始 JSON，转写和回复音频会写入 Editor.log，正式采集前请关闭。":"已关闭豆包原始 JSON。");
+        Debug.Log(ShowRawJson?"已开启豆包原始 JSON，对话文字会写入 Editor.log，已过滤音频分块，正式采集前请关闭。":"已关闭豆包原始 JSON。");
     }
 
     [UnityEditor.MenuItem(JsonMenu,true)]
@@ -281,10 +281,27 @@ public sealed class DoubaoRealtime : IDisposable
 
     static void LogRawJson(JObject msg)
     {
-        // closed 是 Run 在本地生成的断线标记。豆包发来的 session.closed 仍需显示。
-        if(!ShowRawJson || (string)msg["type"]=="closed")return;
+        string type=(string)msg["type"];
+        // closed 是本地断线标记。只在日志里跳过音频分块，ProcessEvents 仍会把它交给 PlayChunk。
+        if(type is "closed" or "response.output_audio.delta" || !ShowRawJson)return;
+        string label=type switch {
+            "session.created"=>"会话已建立",
+            "session.updated"=>"会话已更新",
+            "session.closed"=>"会话已关闭",
+            "conversation.item.input_audio_transcription.started"=>"孩子开始说话",
+            "conversation.item.input_audio_transcription.delta"=>"孩子的实时转写",
+            "conversation.item.input_audio_transcription.completed"=>"孩子的最终转写",
+            "conversation.item.input_audio_transcription.failed"=>"语音识别失败",
+            "response.function_call_arguments.done"=>"豆包请求调用游戏函数",
+            "response.output_text.delta"=>"NPC 回复片段",
+            "response.output_text.done"=>"NPC 完整回复",
+            "response.output_audio.started"=>"语音合成开始",
+            "response.output_audio.done"=>"语音合成结束",
+            "error"=>"豆包错误",
+            _=>type
+        };
         Debug.LogFormat(LogType.Log,LogOption.NoStacktrace,null,"[豆包原始JSON] {0}\n{1}",
-            (string)msg["type"],msg.ToString(Formatting.Indented));
+            label,msg.ToString(Formatting.Indented));
     }
 #endif
 
