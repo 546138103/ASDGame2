@@ -269,6 +269,16 @@ public sealed class DoubaoRealtime : IDisposable
         if(!disposed && Failure==null && (ready || string.IsNullOrEmpty(greeting)))Capture();
     }
 
+    /// <summary>
+    /// 在 Unity 主线程处理豆包实时语音事件。Tick 每帧调用，Run 在后台接收 WebSocket 消息并放入 inbound。
+    /// 看 JSON 的 type 就能区分孩子说的话（ASR）、NPC 回复的文字（Chat）和声音（TTS）。
+    /// 豆包还可以通过函数调用（Function Calling）向 Unity 查询状态或请求执行操作。
+    /// </summary>
+    /// <param name="speaker">当前 NPC 的音色 ID。音色变化时通过 session.update 通知豆包。</param>
+    /// <remarks>
+    /// 上行指 Unity 发给豆包，下行指豆包发给 Unity。下面的 case 按下行消息类型分发，代码排列顺序不代表到达顺序。
+    /// 官方文档（查“下行事件”） https://docs.volcengine.com/docs/doubao-voice/end-to-end-real-time-voice-full-duplex-version?lang=zh
+    /// </remarks>
     // Model speech and subtitles use the same response, including turns with no tool call.
     void ProcessEvents(string speaker)
     {
@@ -280,6 +290,7 @@ public sealed class DoubaoRealtime : IDisposable
             string type=(string)msg["type"];
             switch(type)
             {
+                // 会话建立。豆包已接受 Unity 的 session.create，现在可以发送连接期间缓存的麦克风音频或换人时转交的原话。
                 case "session.created":
                     Log.Write("← 豆包确认",type);
                     ready=true;
@@ -288,9 +299,12 @@ public sealed class DoubaoRealtime : IDisposable
                     if(!string.IsNullOrEmpty(greeting))
                     {
                         BeginReply();
+                        // 上行 speech_text_buffer.commit 让豆包用当前音色朗读指定的开场白。声音仍由下方的 TTS 事件返回。
                         QueueControl(JsonConvert.SerializeObject(new {type="speech_text_buffer.commit",text=greeting}));
                     }
                     break;
+
+                // 会话更新。每收到一次确认就减少一个待确认请求。等角色、音色和工具配置全部更新后，再发暂存的函数结果。
                 case "session.updated":
                     if(updates>0)updates--;
                     Log.Write("← 豆包确认",$"{type}  未确认的更新={updates}");
@@ -301,6 +315,9 @@ public sealed class DoubaoRealtime : IDisposable
                         BeginReply();
                     }
                     break;
+
+                // session.closed 和 error 由豆包发来。closed 是本地 Run 在连接结束时补入的标记。
+                // 读取 error.code 或顶层 code，供日志和上层的会话重连判断使用。
                 case "closed":case "session.closed":case "error":
                     // Renew a long-running idle connection. Never loop on startup/auth failures.
                     string code=(string)(msg["error"] as JObject)?["code"] ?? (string)msg["code"];
@@ -308,19 +325,29 @@ public sealed class DoubaoRealtime : IDisposable
                     SessionExpired=ready && Time.realtimeSinceStartup-began>60 &&
                         ((string)msg["type"]!="error" || code=="45000003");
                     Failure="豆包连接中断，请检查网络、音色和语音权限";return;
+
+                // ASR（孩子的语音转文字）。Unity 持续上行 input_audio_buffer.append，豆包识别出首字时通知本句开始。
+                // transcribing 让发送线程保留更长的音频片段，以便孩子点名换人时转交原话。
                 case "conversation.item.input_audio_transcription.started":
                     transcribing=true;
                     Log.StartTranscript();
                     partial="";
                     break;
+
+                // 本句识别失败。用 item_id 定位这句话，清掉音频和临时文字，避免串到下一句。
                 case "conversation.item.input_audio_transcription.failed":
                     ClearUtterance();
                     transferred=false;
                     Log.Write("← 豆包转写失败",$"item_id={msg["item_id"]} code={(msg["error"] as JObject)?["code"]}");
                     partial="";
                     break;
+
+                // 讲话中的临时转写可能被修正。partial_transcript 覆盖当前内容，只有 delta 时才追加文字。此处不判断换人。
                 case "conversation.item.input_audio_transcription.delta":
                     partial=(string)msg["partial_transcript"] ?? partial+(string)msg["delta"];break;
+
+                // 豆包判定孩子说完了。优先读取 transcript，再尝试 text，最后用上面累积的 partial 兜底。
+                // 例如“小乐，帮我看看地图吧”。item_id 标识孩子的这一句，供 turns.Begin 去重。
                 case "conversation.item.input_audio_transcription.completed":
                     var text=(string)msg["transcript"] ?? (string)msg["text"] ?? partial;
                     partial="";
@@ -329,6 +356,7 @@ public sealed class DoubaoRealtime : IDisposable
                     // arrive while buffered audio is draining and must not be discarded.
                     if(FinishingAction || string.IsNullOrWhiteSpace(text)){ClearUtterance();break;}
                     if(AllowInterruption)while(playback.TryDequeue(out _)){}
+                    // 回调 ParkQuest.OnUserSpeech 检查是否点名换人。新会话重听转交的原话时跳过回调，防止重复切换。
                     if(!transferred)onSpeech?.Invoke(text);
                     ClearUtterance();
                     if(disposed)return; // A new session owns this turn, including its actions.
@@ -338,6 +366,10 @@ public sealed class DoubaoRealtime : IDisposable
                     turns.Begin((string)msg["item_id"],text);
                     BeginReply();
                     break;
+
+                // 函数调用（FC）。豆包在 items 中给出函数名 name、参数 arguments 和调用编号 call_id。
+                // 例如 start_cricket_hunt 表示请求开始捉蟋蟀。turns.Answer 校验并交给 Unity 处理。
+                // result 是要上行的 conversation.item.create，包含同一 call_id 和游戏结果，供豆包继续回答。
                 case "response.function_call_arguments.done":
                     Log.Tools(msg["items"] as JArray);
                     var result=turns.Answer(msg["items"] as JArray);
@@ -352,12 +384,17 @@ public sealed class DoubaoRealtime : IDisposable
                     BeginReply();
                     QueueControl(result);
                     break;
+
+                // Chat（NPC 的回复文字）。逐段追加 delta 到 Caption，供 ParkDisplay 显示字幕。
+                // 字幕和语音都用 CurrentReply 检查当前轮次，有 response_id 时过滤其他回复。
                 case "response.output_text.delta":
                     Log.Reply(type,msg,null);
                     if(!CurrentReply(msg))break;
                     replyText.Append((string)msg["delta"]);
                     Caption=replyText.ToString();
                     break;
+
+                // 回复文字生成结束。有完整 text 时用它校正字幕。普通回复可能没调用函数，FinishDirectReply 会检查孩子原话。
                 case "response.output_text.done":
                     bool show=CurrentReply(msg);
                     Log.Reply(type,msg,show?null:SuppressedReason());
@@ -366,6 +403,9 @@ public sealed class DoubaoRealtime : IDisposable
                     if(!string.IsNullOrWhiteSpace(transcript))Caption=transcript.Trim();
                     turns.FinishDirectReply();
                     break;
+
+                // TTS（NPC 的回复音频）。协议还有 response.output_audio.started，本项目在收到首个有效音频块时标记开始。
+                // 此处 delta 是 Base64 编码的音频。PlayChunk 按会话配置解码为 24 kHz、16 位 PCM，再交给 Fill 逐段播放。
                 case "response.output_audio.delta":
                     Log.Reply(type,msg,null);
                     string audio=(string)msg["delta"];
@@ -374,6 +414,8 @@ public sealed class DoubaoRealtime : IDisposable
                     lastPacket=Time.realtimeSinceStartup;
                     PlayChunk(audio);
                     break;
+
+                // 豆包已发完这一轮的合成音频，扬声器可能还在播放。ReplyFinished 还会检查 Draining，避免提前切换游戏画面。
                 case "response.output_audio.done":
                     bool play=CurrentReply(msg);
                     Log.Reply(type,msg,play?null:SuppressedReason());
@@ -386,6 +428,7 @@ public sealed class DoubaoRealtime : IDisposable
             }
         }
         if(!ready)return;
+        // 以下是 Unity 本地的超时保护，分别处理原话转交、等待会话更新和等待回复，时间单位为秒。
         if(transferred && Time.realtimeSinceStartup>transferDeadline)
         {
             transferred=false;
