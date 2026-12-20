@@ -1,16 +1,19 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// The same rectangle drives movement, the advance reminder and the visible tape.
+// The same rectangle drives movement, the voice reminder and the visible tape.
 // No colliders: buying the equipment releases all four sides immediately.
 internal sealed class ParkEntrance
 {
     static readonly Rect Area=Rect.MinMaxRect(-31.5f,12.65f,-20f,28.5f);
     static readonly Vector2[] Outward={Vector2.left,Vector2.right,Vector2.down,Vector2.up};
-    const float Preview=3f, Remind=.72f, Rearm=1.65f;
-    readonly bool[] approaching=new bool[4],reminded=new bool[4];
+    const float Preview=3f;
+    const double ReminderDelay=3;
+    readonly bool[] approaching=new bool[4];
     readonly float[] fades=new float[4];
-    float nextReminder;
+    double? pushingSince;
+    int lastInputFrame;
+    bool reminded;
 
     public Vector2 Clamp(Vector2 p)=>new(Mathf.Clamp(p.x,Area.xMin,Area.xMax),Mathf.Clamp(p.y,Area.yMin,Area.yMax));
 
@@ -18,25 +21,31 @@ internal sealed class ParkEntrance
         0=>p.x-Area.xMin,1=>Area.xMax-p.x,2=>p.y-Area.yMin,_=>Area.yMax-p.y
     };
 
-    public bool Approach(Vector2 p,Vector2 step)
+    public bool Approach(Vector2 p,Vector2 step,double now)
     {
-        bool speak=false;
+        bool pushing=false;
         var direction=step.normalized;
         for(int i=0;i<4;i++)
         {
             float distance=Gap(p,i);
             float towards=Vector2.Dot(direction,Outward[i]);
-            if(distance>Rearm)reminded[i]=false;
             if(distance>Preview || towards<-.05f)approaching[i]=false;
             if(distance>Preview || towards<=.05f)continue;
             approaching[i]=true;
-            if(distance>Remind || reminded[i])continue;
-            reminded[i]=true;
-            if(Time.unscaledTime<nextReminder)continue;
-            nextReminder=Time.unscaledTime+6;
-            speak=true;
+            // p is the actual position after clamping and collision checks.
+            if(distance<=0)pushing=true;
         }
-        return speak;
+        if(!pushing || Time.frameCount-lastInputFrame>1)pushingSince=null;
+        lastInputFrame=Time.frameCount;
+        if(!pushing)return false;
+        if(!pushingSince.HasValue)
+        {
+            pushingSince=now;
+            reminded=false;
+        }
+        if(reminded || now-pushingSince.Value<=ReminderDelay)return false;
+        reminded=true;
+        return true;
     }
 
     readonly Mesh mesh=new Mesh {name="装备区 · 警示带"};
@@ -72,6 +81,7 @@ internal sealed class ParkEntrance
 
     public void Hide()
     {
+        pushingSince=null;
         if(renderer)renderer.enabled=false;
         System.Array.Clear(fades,0,fades.Length);
         System.Array.Clear(approaching,0,approaching.Length);

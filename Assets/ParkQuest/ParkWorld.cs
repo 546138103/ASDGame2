@@ -250,7 +250,7 @@ public sealed partial class ParkQuest
 
     void OnApplicationFocus(bool focused)
     {
-        if(!focused)StopVoice();
+        if(!focused){StopVoice();entrance?.Hide();}
         if(!focused && poseCamera!=null)StopPoseCapture(false);
         if(focused || !lookCaptured)return;
         cursorFree=true;
@@ -336,7 +336,7 @@ public sealed partial class ParkQuest
         if(Free(new Vector2(p.x,want.y)))p.y=want.y;
         var old=player.position;
         player.position=World(p);
-        if(!equipped && entrance.Approach(p,step) && thought==null)Thought(LimitThought);
+        if(!equipped && entrance.Approach(p,step,Time.unscaledTimeAsDouble) && thought==null)Thought(LimitThought);
         movement=player.position-old;
         stride+=movement.magnitude*4.8f;
         if(InFirstPerson)UpdateWalkBlend(movement.magnitude,dt);
