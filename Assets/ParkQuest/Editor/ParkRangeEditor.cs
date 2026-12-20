@@ -57,7 +57,23 @@ public sealed class ParkRangeEditor : Editor
             if(q.stoneRadius>q.StoneClearance)
                 EditorGUILayout.HelpBox($"为留出触发空间，石头实际阻挡半径已限制为 {q.StoneClearance:0.##} 米。",MessageType.Info);
         }
-        DrawPropertiesExcluding(serializedObject,"m_Script",nameof(q.poseMovement),nameof(q.poseSettings),nameof(q.showPoseValues));
+        // 保留默认字段顺序，在语音设置中插入本次编辑器会话的开关，不写入场景。
+        var property=serializedObject.GetIterator();
+        bool enterChildren=true;
+        while(property.NextVisible(enterChildren))
+        {
+            enterChildren=false;
+            if(property.name is "m_Script" or nameof(q.poseMovement) or nameof(q.poseSettings) or nameof(q.showPoseValues))
+                continue;
+            EditorGUILayout.PropertyField(property,true);
+            if(property.name!=nameof(q.voiceOnStart))continue;
+
+            EditorGUI.BeginChangeCheck();
+            bool showJson=EditorGUILayout.Toggle(new GUIContent("豆包 JSON 日志",
+                "控制 LogRawJson。与 Park Quest 菜单同步，仅本次编辑器会话有效。对话文字会写入 Editor.log，不含音频分块。"),
+                DoubaoRealtime.ShowRawJson);
+            if(EditorGUI.EndChangeCheck())DoubaoRealtime.ShowRawJson=showJson;
+        }
         if(serializedObject.ApplyModifiedProperties())SceneView.RepaintAll();//Inspector面板发生变化时，刷新Scene视图
     }
 

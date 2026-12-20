@@ -267,14 +267,19 @@ public sealed class DoubaoRealtime : IDisposable
     // 独立于原有摘要日志。只记录可读的下行事件，跳过 Base64 音频分块，仅在本次编辑器会话中按需开启。
     const string JsonMenu="Park Quest/豆包原始 JSON（本次会话）";
     const string JsonFlag="ParkQuest.DoubaoRawJson";
-    static bool ShowRawJson=>UnityEditor.SessionState.GetBool(JsonFlag,false);
+    public static bool ShowRawJson
+    {
+        get=>UnityEditor.SessionState.GetBool(JsonFlag,false);
+        set
+        {
+            if(value==ShowRawJson)return;
+            UnityEditor.SessionState.SetBool(JsonFlag,value);
+            Debug.Log(value?"已开启豆包原始 JSON，对话文字会写入 Editor.log，已过滤音频分块，正式采集前请关闭。":"已关闭豆包原始 JSON。");
+        }
+    }
 
     [UnityEditor.MenuItem(JsonMenu)]
-    static void ToggleRawJson()
-    {
-        UnityEditor.SessionState.SetBool(JsonFlag,!ShowRawJson);
-        Debug.Log(ShowRawJson?"已开启豆包原始 JSON，对话文字会写入 Editor.log，已过滤音频分块，正式采集前请关闭。":"已关闭豆包原始 JSON。");
-    }
+    static void ToggleRawJson()=>ShowRawJson=!ShowRawJson;
 
     [UnityEditor.MenuItem(JsonMenu,true)]
     static bool CheckRawJson(){UnityEditor.Menu.SetChecked(JsonMenu,ShowRawJson);return true;}
