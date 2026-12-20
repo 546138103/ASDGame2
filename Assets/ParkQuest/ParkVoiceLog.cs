@@ -32,7 +32,6 @@ internal sealed class ParkVoiceLog
     static int sequence;
     readonly int session=++sequence;
     int turn;
-    float waitingSince=-1;
     bool? muted;
     bool wasConnected;
     float inputAt=-3;
@@ -53,35 +52,19 @@ internal sealed class ParkVoiceLog
     public void StartTranscript()
     {
         if(!Enabled)return;
-        EndWait("下一句已到");
         turn++;
         transcribing=true;
         Write("← 豆包开始转写","input_audio_transcription.started");
     }
 
     [System.Diagnostics.Conditional("UNITY_EDITOR")]
-    public void Transcribed(string id,string text,bool standby,bool finishing)
+    public void Transcribed(string id,string text,bool finishing)
     {
         if(!Enabled)return;
         if(!transcribing)StartTranscript();
         transcribing=false;
-        string state=finishing?"动作收尾，忽略本句":string.IsNullOrWhiteSpace(text)?"空转写，忽略":standby?"待机":"对话中";
+        string state=finishing?"动作收尾，忽略本句":string.IsNullOrWhiteSpace(text)?"空转写，忽略":"直接回应";
         Write("← 豆包转写",$"「{text}」 {state}  {Context?.Invoke()}  item_id={id}");
-        if(!finishing && standby && !string.IsNullOrWhiteSpace(text))waitingSince=Time.realtimeSinceStartup;
-    }
-
-    void EndWait(string reason)
-    {
-        if(waitingSince<0)return;
-        Write("Unity 待机",reason+"，截至此时未收到 start_dialogue。");
-        waitingSince=-1;
-    }
-
-    [System.Diagnostics.Conditional("UNITY_EDITOR")]
-    public void CheckTimeout()
-    {
-        if(Enabled && waitingSince>=0 && Time.realtimeSinceStartup-waitingSince>=3)
-            EndWait("转写完成 3 秒");
     }
 
     [System.Diagnostics.Conditional("UNITY_EDITOR")]
@@ -92,7 +75,6 @@ internal sealed class ParkVoiceLog
         foreach(var item in calls)
         {
             var name=(string)item["name"];
-            if(name=="start_dialogue")waitingSince=-1;
             Write("← 豆包函数",$"{name}  参数={item["arguments"]}  call_id={item["call_id"]}");
         }
     }
@@ -144,7 +126,6 @@ internal sealed class ParkVoiceLog
     [System.Diagnostics.Conditional("UNITY_EDITOR")]
     public void Close(string failure)
     {
-        EndWait("连接已结束");
         Write("Unity 关闭连接",failure??"正常关闭");
     }
 }

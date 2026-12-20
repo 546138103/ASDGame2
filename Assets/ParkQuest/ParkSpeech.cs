@@ -117,7 +117,9 @@ public sealed partial class ParkQuest
         bool waitingForPartner=action==AfterReply.Lift && !(askedLe && askedMei);
         if((waitingForPartner || action==AfterReply.Walk) && !InComfort && call!=null && call.Failure==null && armed)
         {
-            ReturnToStandby();
+            mode=Mode.Walk;
+            afterReply=AfterReply.None;
+            UpdateSpeaker("结束本轮，保留交谈对象");
             return;
         }
         Walk();

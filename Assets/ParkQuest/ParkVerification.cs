@@ -131,7 +131,7 @@ public sealed partial class ParkQuest
     static void VerifyDialogueTools()
     {
         const string original="小乐，你帮我看看地图吧。";
-        int starts=0,actions=0,exits=0;
+        int actions=0,exits=0;
         object Act(Intent i)
         {
             if(i==Intent.Map)actions++;
@@ -139,32 +139,19 @@ public sealed partial class ParkQuest
             return new {ok=true};
         }
         var le=new NpcTurns(Role.Le,Act);
-        var standby=new NpcTurns(Role.None,Act,false,(target,intent,text)=>{
-            if(target!=Role.Le || text!=original)throw new InvalidOperationException("lost first utterance");
-            starts++;
-            return le.FirstAction(intent,text);
-        });
-        foreach(var nearby in new[]{Role.None,Role.Explorer,Role.Trader})
-        {
-            var tool=JObject.FromObject(standby.ToolsFor(nearby).Single());
-            var target=tool["parameters"]["properties"]["target"];
-            var expected=nearby==Role.None?new[]{"Le","Mei"}:new[]{nearby.ToString(),"Le","Mei"};
-            if(!target["enum"].Values<string>().SequenceEqual(expected))
-                throw new InvalidOperationException("standby target scope");
-            if(nearby!=Role.None && (!((string)target["description"]).Contains("target="+nearby) ||
-                !ParkShopDialogue.Standby(nearby).Contains("target="+nearby+",intent=State")))
-                throw new InvalidOperationException("greeting target");
-        }
+        foreach(var text in new[]{"我觉得小美好可爱","你认识小乐吗","小乐在哪里","我不想和小美聊天","你好","我要玩蟋蟀游戏"})
+            if(ParkShopDialogue.AddressedRole(text)!=Role.None)throw new InvalidOperationException("unexpected switch "+text);
+        foreach(var text in new[]{original,"我想和小乐说话","换成小乐","小美，我想跟小乐聊聊","你好，小乐","小乐","小乐帮我修一下"})
+            if(ParkShopDialogue.AddressedRole(text)!=Role.Le)throw new InvalidOperationException("missing switch "+text);
         JArray Tool(string id,string name,string args="{}")=>new JArray(new JObject{
             ["call_id"]=id,["name"]=name,["arguments"]=args});
-        standby.Begin("1","我觉得小美好可爱");standby.FinishDirectReply();
-        standby.Answer(Tool("invalid","park_turn","{\"intent\":\"Map\"}"));
-        if(starts+actions+exits!=0)throw new InvalidOperationException("standby acted without invitation");
-        standby.Begin("2",original);
-        var start=Tool("open","start_dialogue","{\"target\":\"Le\",\"intent\":\"Map\"}");
-        standby.Answer(start);standby.Answer(start);
+        le.Begin("1","你好");le.FinishDirectReply();
+        if(actions+exits!=0)throw new InvalidOperationException("chat triggered action");
+        le.Begin("2",original);
+        var map=Tool("map","park_turn","{\"intent\":\"Map\"}");
+        le.Answer(map);le.Answer(map);le.FinishDirectReply();
         le.Begin("3","再见");le.FinishDirectReply();
-        if(starts!=1 || actions!=1 || exits!=0)throw new InvalidOperationException("entry, action or local exit");
+        if(actions!=1 || exits!=0)throw new InvalidOperationException("entry, action or local exit");
         le.Begin("4","我们下次再聊吧");
         var end=Tool("close","end_dialogue");
         le.Answer(end);le.Answer(end);
@@ -177,19 +164,31 @@ public sealed partial class ParkQuest
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         void Turn(Role role,Intent intent)
         {
+            if(mode==Mode.Walk)SyncWalkRole();
             Check(CurrentRole==role && ParkShopDialogue.Actions(role).Contains(intent),role+" "+intent);
             activeRole=role;
             VoiceAction(intent);
         }
         armed=introShowing=useCamera=readAloud=false;
-        StopVoice();Walk();player.position=World(ShopPoint);
+        StopVoice();Walk();player.position=World(start);
+        InitializeSpeaker();SyncWalkRole();
+        Check(CurrentRole==Role.Mei,"default companion");
+        player.position=World(ShopPoint);SyncWalkRole();
+        Check(CurrentRole==Role.Explorer,"approach from spawn");
+        SelectSpeaker(Role.Le);SyncWalkRole();
+        Check(CurrentRole==Role.Le,"explicit override holds");
+        player.position=World(TraderPoint);SyncWalkRole();
+        Check(CurrentRole==Role.Trader,"merchant entry");
+        player.position=World(treasure);SyncWalkRole();
+        Check(CurrentRole==Role.Le,"return to companion");
+        player.position=World(ShopPoint);
         Turn(Role.Explorer,Intent.Price);
         Check(!offer && met,"price alone");
         var explorer=new NpcTurns(Role.Explorer,VoiceAction);
         explorer.Begin("1","我没有足够的寻宝币，怎么才能赚到呢？");
         explorer.FinishDirectReply();
         Check(offer && !equipped,"earn clue");
-        player.position=World(TraderPoint);
+        player.position=World(TraderPoint);SyncWalkRole();
         activeRole=Role.Trader;
         int starts=0;
         var traderTurns=new NpcTurns(Role.Trader,intent=>{

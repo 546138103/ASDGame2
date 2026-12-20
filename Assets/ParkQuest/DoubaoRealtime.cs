@@ -18,6 +18,12 @@ public sealed class DoubaoRealtime : IDisposable
     readonly CancellationTokenSource stop=new();
     readonly ConcurrentQueue<string> inbound=new(),outbound=new();
     readonly System.Collections.Generic.Queue<string> preRoll=new();
+    // Keep only this utterance in RAM. A model can finish an in-flight reply
+    // as the previous speaker even after acknowledging session.update.
+    readonly System.Collections.Generic.Queue<string> utteranceAudio=new();
+    volatile bool transcribing;
+    bool transferred;
+    float transferDeadline;
     const int PreRollPackets=3*Rate/Packet;
     readonly ConcurrentQueue<float> playback=new();
     readonly StringBuilder replyText=new();
@@ -26,9 +32,8 @@ public sealed class DoubaoRealtime : IDisposable
     readonly AudioSource output;
     readonly AudioClip stream;
     NpcTurns turns;
-    ParkShopDialogue.Role nearbyMerchant;
     readonly Func<ParkShopDialogue.Intent,object> act;
-    readonly Func<ParkShopDialogue.Role,ParkShopDialogue.Intent,string,object> enter;
+    readonly Action<string> onSpeech;
     readonly string greeting;
     AudioClip mic;
     string partial="",context,voice;
@@ -42,7 +47,8 @@ public sealed class DoubaoRealtime : IDisposable
     float began;
     int read;
     public bool Connected=>ready;
-    public bool StandbyExpired {get; private set;}
+    public bool SessionExpired {get; private set;}
+    public bool ConversationVisible {get; private set;}
     public string Failure {get; private set;}
     public string Caption {get; private set;}
     public bool AllowInterruption {get;set;}
@@ -61,7 +67,7 @@ public sealed class DoubaoRealtime : IDisposable
     bool ProtectSpeech=>!AllowInterruption && (receivingAudio || Draining);
     public bool ReplyFinished=>!replyPending && !Draining;
     public bool WaitingForActionAudio=>!receivingAudio && !Draining;
-    public string Status=>!ready?"正在连接豆包…":ProtectSpeech?"对方正在说话    V 关闭语音":
+    public string Status=>!ready?"正在连接豆包…":transferred?"正在转交刚才的话…":ProtectSpeech?"对方正在说话    V 关闭语音":
         partial.Length>0?"正在听你说话…":"直接说话    V 关闭语音";
     public static string Key
     {
@@ -82,17 +88,23 @@ public sealed class DoubaoRealtime : IDisposable
 
     public DoubaoRealtime(AudioSource sink,string key,string prompt,string speaker,
         ParkShopDialogue.Role role,Func<ParkShopDialogue.Intent,object> act,string greeting,bool comforting=false,
-        Func<ParkShopDialogue.Role,ParkShopDialogue.Intent,string,object> enter=null,
-        ParkShopDialogue.Role nearby=ParkShopDialogue.Role.None)
+        Action<string> onSpeech=null,string[] firstTurn=null)
     {
         if(string.IsNullOrWhiteSpace(key))throw new ArgumentException(nameof(key));
         output=sink;
         context=prompt;
         voice=speaker;
         this.act=act;
-        this.enter=enter;
-        nearbyMerchant=nearby;
-        turns=new NpcTurns(role,act,comforting,enter);
+        this.onSpeech=onSpeech;
+        turns=new NpcTurns(role,act,comforting);
+        transferred=firstTurn!=null && firstTurn.Length>0;
+        if(transferred)
+        {
+            foreach(var frame in firstTurn)preRoll.Enqueue(frame);
+            transferDeadline=firstTurn.Length*.02f+8;
+            Log.Write("Unity 转交原话",$"{role}  {firstTurn.Length} 个音频包");
+        }
+        ConversationVisible=transferred || !string.IsNullOrEmpty(greeting);
         Caption=this.greeting=greeting;
         socket.Options.Proxy=System.Net.WebRequest.DefaultWebProxy;
         socket.Options.SetRequestHeader("X-Api-Key",key);
@@ -112,7 +124,7 @@ public sealed class DoubaoRealtime : IDisposable
             model="1.2.6.1",instructions=prompt,
             audio=new {input=new {format=new {type="pcm",rate=Rate}},
                 output=new {format=new {type="pcm_s16le",rate=24000},voice=speaker}},
-            tools=turns.ToolsFor(nearbyMerchant)
+            tools=turns.Tools
         }});
     }
 
@@ -128,29 +140,19 @@ public sealed class DoubaoRealtime : IDisposable
         outbound.Enqueue(json);
     }
 
-    // Keep the socket, microphone and original user turn. Switch the voice and tools
-    // before returning the function result that continues this same reply.
-    public void ChangeRole(ParkShopDialogue.Role role,string prompt,string speaker,
-        ParkShopDialogue.Role nearby=ParkShopDialogue.Role.None)
+    // Unity selects the voice. Keep the socket and the original audio turn.
+    public void ChangeRole(ParkShopDialogue.Role role,string prompt,string speaker)
     {
-        nearbyMerchant=nearby;
         context=prompt;
         voice=speaker;
-        if(turns.Standby && role==ParkShopDialogue.Role.None)
-        {
-            // Crossing a merchant boundary must not discard an in-flight call to a friend.
-            UpdateSession();
-            return;
-        }
-        turns=new NpcTurns(role,act,false,enter);
+        turns=new NpcTurns(role,act);
+        ConversationVisible=false;
         Caption=partial="";
         pendingResult=null;
         FinishingAction=replyPending=receivingAudio=false;
         while(playback.TryDequeue(out _)){}
         UpdateSession();
     }
-
-    public object FirstAction(ParkShopDialogue.Intent intent,string original)=>turns.FirstAction(intent,original);
 
     async Task Run(string config,CancellationToken token)
     {
@@ -189,6 +191,17 @@ public sealed class DoubaoRealtime : IDisposable
         }
     }
 
+    internal string[] CurrentUtterance()
+    {
+        lock(utteranceAudio)return utteranceAudio.ToArray();
+    }
+
+    void ClearUtterance()
+    {
+        transcribing=false;
+        lock(utteranceAudio)utteranceAudio.Clear();
+    }
+
     async Task Transmit(CancellationToken token)
     {
         var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -200,6 +213,12 @@ public sealed class DoubaoRealtime : IDisposable
             {
                 int delay=(int)(next-timer.ElapsedMilliseconds);
                 if(delay>0)await Task.Delay(delay,token).ConfigureAwait(false);
+                lock(utteranceAudio)
+                {
+                    int limit=(transcribing?20:2)*Rate/Packet;
+                    while(utteranceAudio.Count>=limit)utteranceAudio.Dequeue();
+                    utteranceAudio.Enqueue(data);
+                }
                 next=Math.Max(next+(outbound.Count>10?16:20),timer.ElapsedMilliseconds+16);
             }
             await Send(data,token).ConfigureAwait(false);
@@ -229,13 +248,13 @@ public sealed class DoubaoRealtime : IDisposable
     bool CurrentReply(JObject msg)
     {
         string id=(string)msg["response_id"];
-        if(turns.Standby || pendingResult!=null || !replyPending)return false;
+        if(pendingResult!=null || !replyPending)return false;
         if(string.IsNullOrEmpty(id))return true;
         replyId??=id;
         return id==replyId;
     }
 
-    string SuppressedReason()=>turns.Standby?"待机中，未进入角色，屏蔽字幕和声音":
+    string SuppressedReason()=>
         pendingResult!=null?"等待角色切换，屏蔽回复":!replyPending?"没有待接收的回复，忽略":"回复 ID 不匹配，忽略";
 
     void PlayChunk(string encoded)
@@ -247,7 +266,7 @@ public sealed class DoubaoRealtime : IDisposable
     public void Tick(string speaker)
     {
         ProcessEvents(speaker);
-        if(Failure==null && (ready || turns.Standby))Capture();
+        if(!disposed && Failure==null && (ready || string.IsNullOrEmpty(greeting)))Capture();
     }
 
     // Model speech and subtitles use the same response, including turns with no tool call.
@@ -264,6 +283,7 @@ public sealed class DoubaoRealtime : IDisposable
                 case "session.created":
                     Log.Write("← 豆包确认",type);
                     ready=true;
+                    if(transferred)transferDeadline+=Time.realtimeSinceStartup;
                     while(preRoll.Count>0)outbound.Enqueue(preRoll.Dequeue());
                     if(!string.IsNullOrEmpty(greeting))
                     {
@@ -285,14 +305,17 @@ public sealed class DoubaoRealtime : IDisposable
                     // Renew a long-running idle connection. Never loop on startup/auth failures.
                     string code=(string)(msg["error"] as JObject)?["code"] ?? (string)msg["code"];
                     Log.Write("← 连接事件",$"{type}  code={code}");
-                    StandbyExpired=ready && turns.Standby && Time.realtimeSinceStartup-began>60 &&
+                    SessionExpired=ready && Time.realtimeSinceStartup-began>60 &&
                         ((string)msg["type"]!="error" || code=="45000003");
                     Failure="豆包连接中断，请检查网络、音色和语音权限";return;
                 case "conversation.item.input_audio_transcription.started":
+                    transcribing=true;
                     Log.StartTranscript();
                     partial="";
                     break;
                 case "conversation.item.input_audio_transcription.failed":
+                    ClearUtterance();
+                    transferred=false;
                     Log.Write("← 豆包转写失败",$"item_id={msg["item_id"]} code={(msg["error"] as JObject)?["code"]}");
                     partial="";
                     break;
@@ -301,21 +324,25 @@ public sealed class DoubaoRealtime : IDisposable
                 case "conversation.item.input_audio_transcription.completed":
                     var text=(string)msg["transcript"] ?? (string)msg["text"] ?? partial;
                     partial="";
-                    Log.Transcribed((string)msg["item_id"],text,turns.Standby,FinishingAction);
+                    Log.Transcribed((string)msg["item_id"],text,FinishingAction);
                     // Capture already suppresses speaker echo. A completed utterance can
                     // arrive while buffered audio is draining and must not be discarded.
-                    if(FinishingAction || string.IsNullOrWhiteSpace(text))break;
+                    if(FinishingAction || string.IsNullOrWhiteSpace(text)){ClearUtterance();break;}
                     if(AllowInterruption)while(playback.TryDequeue(out _)){}
+                    if(!transferred)onSpeech?.Invoke(text);
+                    ClearUtterance();
+                    if(disposed)return; // A new session owns this turn, including its actions.
+                    transferred=false;
+                    ConversationVisible=true;
                     turns.TraderContext(Caption);
                     turns.Begin((string)msg["item_id"],text);
-                    if(!turns.Standby)BeginReply();
+                    BeginReply();
                     break;
                 case "response.function_call_arguments.done":
-                    var previous=turns;
                     Log.Tools(msg["items"] as JArray);
                     var result=turns.Answer(msg["items"] as JArray);
-                    if(result==null){Log.Write("Unity 忽略函数",previous.IgnoredReason);break;}
-                    if(previous!=turns && updates>0)
+                    if(result==null){Log.Write("Unity 忽略函数",turns.IgnoredReason);break;}
+                    if(updates>0)
                     {
                         Log.Write("Unity 等待角色切换","收到 session.updated 后回传函数结果");
                         pendingResult=result;
@@ -358,8 +385,12 @@ public sealed class DoubaoRealtime : IDisposable
                     break;
             }
         }
-        Log.CheckTimeout();
         if(!ready)return;
+        if(transferred && Time.realtimeSinceStartup>transferDeadline)
+        {
+            transferred=false;
+            Log.Write("Unity 转交超时","恢复实时输入");
+        }
         if(pendingResult!=null && Time.realtimeSinceStartup-lastPacket>6)
         {
             Failure="豆包切换角色超时，请按 V 重试";
@@ -381,14 +412,14 @@ public sealed class DoubaoRealtime : IDisposable
         if(position<0){Failure="麦克风不可用";return;}
         int available=(position-read+mic.samples)%mic.samples;
         // Keep the service's 20 ms cadence, but don't send loudspeaker echo as a new turn.
-        bool silence=FinishingAction || ProtectSpeech;
+        bool silence=transferred || FinishingAction || ProtectSpeech;
         Log.Input(silence,FinishingAction,ready);
         if(silence)Array.Clear(pcm,0,pcm.Length);
         while(available>=Packet)
         {
             if(!silence){mic.GetData(input,read);Log.Signal(input);}
             read=(read+Packet)%mic.samples;available-=Packet;
-            if(outbound.Count>PreRollPackets+15)continue;
+            if((transferred && (!ready || outbound.Count>5)) || outbound.Count>PreRollPackets+15)continue;
             for(int i=0;!silence && i<Packet;i++)
             {
                 short n=(short)(Mathf.Clamp(input[i],-1,1)*32767);
@@ -418,6 +449,7 @@ public sealed class DoubaoRealtime : IDisposable
         Log.Close(Failure);
         EndMic();
         preRoll.Clear();
+        ClearUtterance();
         while(outbound.TryDequeue(out _)){}
         if(ready && !stop.IsCancellationRequested)
         {

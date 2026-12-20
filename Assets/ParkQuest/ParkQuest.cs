@@ -133,6 +133,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         ping=Chime(780,false); ding=Chime(880,true);
         PrepareWorld();
         PrepareArt();
+        InitializeSpeaker();
         armed=voiceOnStart;
 #if UNITY_EDITOR
         CollectThoughtAudio();
@@ -216,7 +217,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Help()=>Say("探险手册",poseActive
         ?"左右交替踏步前进，转肩改变方向，回正就停止转向。点击右上角骨架或按 R 重新校准，按 F3 恢复键鼠。"
-        :"靠近商人说你好，喊小乐、小美找伙伴。V 开关语音，E 互动，1、2 找伙伴。C 切换视角，鼠标环视，WASD 移动，Tab 切换鼠标。F3 踏步体感。任务中握拳抓，张手放。","知道了",started?Walk:Intro);
+        :"默认和小美说话，喊名字换伙伴，走近商人自动切换。V 开关语音，E 互动，1、2 找伙伴。C 切换视角，鼠标环视，WASD 移动，Tab 切换鼠标。F3 踏步体感。任务中握拳抓，张手放。","知道了",started?Walk:Intro);
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
@@ -417,6 +418,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         }
     }
 
+    bool movingWhenSpeechBegan;
     bool CanWalkAway=>!Crying && !introShowing && (listening || mode==Mode.Talk);
 
     void WalkAway()
@@ -449,9 +451,15 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(CanWalkAway)
         {
             if(poseActive && poseConfirmed)MoveByPose(0,true);
-            if(MoveRequested() || (poseActive && poseMotion.Walking))WalkAway();
+            bool moving=MoveRequested() || (poseActive && poseMotion.Walking);
+            if(!moving)movingWhenSpeechBegan=false;
+            else if(!movingWhenSpeechBegan)WalkAway();
         }
+        else movingWhenSpeechBegan=false;
+        bool talkingBeforePump=listening;
         PumpVoice();
+        if(!talkingBeforePump && listening)
+            movingWhenSpeechBegan=MoveRequested() || (poseActive && poseMotion.Walking);
         if(Input.GetKeyDown(KeyCode.H) && Playing) SwitchHands();
         if(started && mode!=Mode.Win && mode!=Mode.Reveal)
         {

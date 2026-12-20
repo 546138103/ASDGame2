@@ -1,6 +1,5 @@
 using System;
 using UnityEngine;
-using Intent=ParkShopDialogue.Intent;
 using Role=ParkShopDialogue.Role;
 
 public sealed partial class ParkQuest
@@ -23,16 +22,17 @@ public sealed partial class ParkQuest
     AudioSource streamOutput;
     bool armed,introShowing;
     Role activeRole;
-    Role standbyMerchant;
-    bool standbyAtStone;
-    bool listening=>call!=null && activeRole!=Role.None;
+    Role selectedRole=Role.Mei,companion=Role.Mei,observedMerchant;
+    float spawnMerchantDistance;
+    bool promptedAtStone,promptedBroken;
+    bool listening=>call!=null && (mode==Mode.Talk || call.ConversationVisible);
     Role NearbyRole=>NearbyMerchant==shopMerchant?Role.Explorer:NearbyMerchant==traderMerchant?Role.Trader:Role.None;
     Role CurrentRole
     {
         get
         {
             if(mode==Mode.Walk && !Calibrating)
-                return activeRole is Role.Le or Role.Mei ? activeRole : NearbyRole;
+                return selectedRole;
             if(mode!=Mode.Talk || introShowing || string.IsNullOrEmpty(who))return Role.None;
             if(who.StartsWith("小美"))return Role.Mei;
             if(who.StartsWith("小乐"))return Role.Le;
@@ -47,20 +47,14 @@ public sealed partial class ParkQuest
         Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.RightArrow);
 
     string SpeakerVoice(Role role)=>role switch {
-        Role.None or Role.Explorer=>explorerVoice,Role.Trader=>traderVoice,
+        Role.Explorer=>explorerVoice,Role.Trader=>traderVoice,
         Role.Le=>leVoice,Role.Mei=>meiVoice,_=>throw new ArgumentException(nameof(role))
     };
 
     string VoicePrompt(Role role)
     {
-        if(role==Role.None)
-        {
-            var waiting=ParkShopDialogue.Standby(standbyMerchant);
-            if(standbyAtStone)waiting+="现在在大石头旁。只喊小乐或小美的名字也要调用 start_dialogue，只有呼唤时 intent=State。"+
-                "如果同时邀请他一起搬、抬、推石头，intent=Lift。孩子自言自语说自己搬不动时保持安静。";
-            return waiting;
-        }
-        var prompt=ParkShopDialogue.Instructions(role,price);
+        var prompt=$"你现在就是{ParkShopDialogue.Name(role)}。孩子说想和你说话时，直接用第一人称回应，不转达、不找人。"+
+            ParkShopDialogue.Instructions(role,price);
         if(role==Role.Mei && Crying)return ParkShopDialogue.ComfortPrompt(rounds,ComfortGoal);
         if(role==Role.Mei)prompt+="现在心情平静，可以和朋友聊天。";
         if(AtStone && (role==Role.Le || role==Role.Mei))
@@ -131,39 +125,84 @@ public sealed partial class ParkQuest
         $"蟋蟀商人距离/半径={Vector2.Distance(Pos,TraderPoint):F2}/{traderMerchant.radius:F2}m  "+
         $"探险家哥哥距离/半径={Vector2.Distance(Pos,ShopPoint):F2}/{shopMerchant.radius:F2}m";
 
-    object StartDialogue(Role target,Intent intent,string original)
+    float MerchantDistance(Role role)=>Vector2.Distance(Pos,role==Role.Trader?TraderPoint:ShopPoint);
+
+    void InitializeSpeaker()
     {
-        // Check proximity again when the server replies. The player may have moved.
-        string reason=call==null?"连接已关闭":listening?"已有角色在对话":mode!=Mode.Walk?"不在探索模式":
-            Calibrating?"正在校准":MenuOpen?"菜单开启":target==Role.None?"目标为空":
-            target!=Role.Le && target!=Role.Mei && target!=NearbyRole?"目标不在交互范围或另一商人更近":null;
-        if(reason!=null)
-        {
-            call?.Log.Write("Unity 拒绝进入",$"{target} {intent}  {reason}  {VoiceContext()}");
-            return new {已开启=false,原因="角色不可交互，保持待机"};
-        }
-        call.Log.Write("Unity 允许进入",$"{target} {intent}  {VoiceContext()}");
-        ClearThought();
-        activeRole=target;
-        var prompt=VoicePrompt(target);
-        call.ChangeRole(target,prompt,SpeakerVoice(target));
-        object facts=call.FirstAction(intent,original);
-        // The first response can still use the pre-update instructions on the server.
-        return new {已开启=true,角色=ParkShopDialogue.Name(target),角色设定=prompt,孩子的原话=original,
-            游戏状态=facts,要求="你已进入角色，直接回答孩子这句话，不要求重复。已执行的请求不要再调用。"};
+        selectedRole=companion=Role.Mei;
+        observedMerchant=NearbyRole;
+        // Main starts just inside the pavilion. Let the player approach directly.
+        spawnMerchantDistance=observedMerchant==Role.None?0:MerchantDistance(observedMerchant);
     }
 
-    void ReturnToStandby()
+    void SelectSpeaker(Role target)
     {
-        activeRole=Role.None;
+        if(target is Role.Le or Role.Mei)companion=target;
+        selectedRole=target;
+        observedMerchant=NearbyRole;
+        spawnMerchantDistance=0;
+    }
+
+    void SyncWalkRole()
+    {
+        var nearby=NearbyRole;
+        if(nearby!=observedMerchant)
+        {
+            SelectSpeaker(nearby==Role.None?companion:nearby);
+        }
+        else if(spawnMerchantDistance>0 && MerchantDistance(nearby)<=spawnMerchantDistance-.2f)
+            SelectSpeaker(nearby);
+
+        if(call==null || afterReply!=AfterReply.None)return;
+        if(activeRole!=selectedRole)UpdateSpeaker("进出商人范围");
+        else if(promptedAtStone!=AtStone || promptedBroken!=broken)UpdateSpeaker("任务状态变化");
+    }
+
+    void UpdateSpeaker(string reason)
+    {
+        var previous=activeRole;
+        activeRole=selectedRole;
+        promptedAtStone=AtStone;
+        promptedBroken=broken;
         confirmingPurchase=false;
-        afterReply=AfterReply.None;
+        call.Log.Write("Unity 指定角色",$"{reason}  {previous} → {activeRole}  {VoiceContext()}");
+        call.ChangeRole(activeRole,VoicePrompt(activeRole),SpeakerVoice(activeRole));
+    }
+
+    void OnUserSpeech(string text)
+    {
+        ClearThought();
+        if(InComfort || afterReply!=AfterReply.None)return;
+        var target=ParkShopDialogue.AddressedRole(text);
+        if(target==Role.None || target==activeRole)return;
+        if(target!=Role.Le && target!=Role.Mei && target!=NearbyRole)
+        {
+            call.Log.Write("Unity 保留角色",$"{target} 不在交互范围  {VoiceContext()}");
+            return;
+        }
         mode=Mode.Walk;
-        inComfort=false;
-        standbyMerchant=NearbyRole;
-        standbyAtStone=AtStone;
-        call.Log.Write("Unity 更新待机范围",VoiceContext());
-        call.ChangeRole(Role.None,VoicePrompt(Role.None),SpeakerVoice(Role.None),standbyMerchant);
+        SelectSpeaker(target);
+        call.Log.Write("Unity 指定角色",$"玩家点名  {activeRole} → {target}  {VoiceContext()}");
+        var firstTurn=call.CurrentUtterance();
+        StopVoice();
+        OpenVoice(firstTurn);
+    }
+
+    void OpenVoice(string[] firstTurn)
+    {
+        activeRole=CurrentRole;
+        if(mode==Mode.Talk)
+        {
+            if(!InComfort)SelectSpeaker(activeRole);
+            StopMapAudio();
+        }
+        promptedAtStone=AtStone;
+        promptedBroken=broken;
+        if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
+        call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(activeRole),SpeakerVoice(activeRole),
+            activeRole,VoiceAction,mode==Mode.Walk?null:Opening(activeRole),Crying,OnUserSpeech,firstTurn);
+        call.Log.Context=VoiceContext;
+        call.Log.Write("Unity 当前范围",VoiceContext());
     }
 
     void PumpVoice()
@@ -187,32 +226,20 @@ public sealed partial class ParkQuest
         {
             if(mode==Mode.Walk)
             {
-                if(listening && activeRole!=CurrentRole)ReturnToStandby();
+                SyncWalkRole();
                 if(!listening && voice.isPlaying && thought==null)
                 {
                     if(call!=null)StopVoice();
                     return;
                 }
-                if(call!=null && !listening && (standbyMerchant!=NearbyRole || standbyAtStone!=AtStone))ReturnToStandby();
             }
             else if(call!=null && activeRole!=CurrentRole)StopVoice();
-            if(call==null)
-            {
-                standbyMerchant=NearbyRole;
-                standbyAtStone=AtStone;
-                activeRole=mode==Mode.Walk?Role.None:CurrentRole;
-                if(activeRole!=Role.None)StopMapAudio();
-                if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
-                call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(activeRole),SpeakerVoice(activeRole),
-                    activeRole,VoiceAction,activeRole==Role.None?null:Opening(activeRole),Crying,StartDialogue,standbyMerchant);
-                call.Log.Context=VoiceContext;
-                call.Log.Write("Unity 当前范围",VoiceContext());
-            }
+            if(call==null)OpenVoice(null);
             call.AllowInterruption=allowMerchantInterruption && afterReply==AfterReply.None;
             call.Tick(SpeakerVoice(activeRole));
             if(TryFinishVoiceAction())return;
             if(call.Failure==null)return;
-            if(call.StandbyExpired){StopVoice();return;}
+            if(call.SessionExpired){StopVoice();return;}
             Note(call.Failure+"，可用本地对话");
         }
         catch(Exception e){Note("语音启动失败，可用本地对话");Debug.LogWarning("豆包语音 "+e.GetType().Name);}

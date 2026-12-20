@@ -92,7 +92,7 @@ public sealed partial class ParkQuest
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
         if(introShowing)UI.Show("mic",false);
-        UI.Label("mic",call!=null?(call.Connected?(listening?"关闭语音 V":"聆听中 V"):"连接中 V"):armed?"关闭语音 V":"角色语音 V");
+        UI.Label("mic",call!=null?(call.Connected?(listening?"关闭语音 V":ParkShopDialogue.Name(activeRole)+"  V"):"连接中 V"):armed?"关闭语音 V":"角色语音 V");
         bool sad=Crying;
         UI.Show("tears",sad);
         bool voiceTalking=listening && !calibrating;
@@ -182,7 +182,7 @@ public sealed partial class ParkQuest
             if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
         UI.Show("interact",lit || nearbyMerchant!=null);
-        UI.Label("interact",lit?"E   搬开石头":armed?"说话交谈    E  互动":"V  开启语音    E  互动");
+        UI.Label("interact",lit?"E   搬开石头":armed?(activeRole==NearbyRole?"直接说话    E  互动":"E  找"+ParkShopDialogue.Name(NearbyRole)):"V  开启语音    E  互动");
         UI.Show("open",equipped);UI.Show("progress",!equipped && (met || offer));
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚寻宝币");
     }
