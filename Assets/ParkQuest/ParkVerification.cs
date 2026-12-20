@@ -53,6 +53,18 @@ public sealed partial class ParkQuest
         player.position=World(exit);
         MoveInDirection(Vector2.down,.1f);
         Check(Pos.y<exit.y && thought==null,"equipment opens path");
+        // The rotated Players parent previously caused continuous drift beside the fountain.
+        player.position=World(new Vector2(11.26206f,3.351059f));
+        for(int i=0;i<400 && (i==0 || walking.Any(w=>w));i++)MoveInDirection(Vector2.zero,.08f);
+        var resting=party.Select(a=>a.root.localPosition).ToArray();
+        float stoppedStride=stride;
+        for(int i=0;i<120;i++)
+        {
+            MoveInDirection(Vector2.zero,1f/60);
+            Check(!walking.Any(w=>w) && stride==stoppedStride,"idle incorrectly reported as walking");
+            for(int j=0;j<party.Length;j++)
+                Check(party[j].root.localPosition.Equals(resting[j]),"idle position drift");
+        }
         player.position=World(leMapCenter);
         Check(TryCompanionZone() && mode==Mode.Map,"Le map zone");
         Walk();Check(!TryCompanionZone(),"Le map zone once");

@@ -299,6 +299,7 @@ public sealed partial class ParkQuest
     Quaternion inputBasis;
     bool inputHeld;
     float idleTime;
+    const float StopTolerance=.0001f; // 0.1 mm, above world/local conversion noise in this park.
     readonly bool[] walking=new bool[3];
 
     void MoveTeam()
@@ -327,20 +328,26 @@ public sealed partial class ParkQuest
         else if(!inputHeld)inputBasis=cameraRelativeMovement ? cameraTarget.rotation : Quaternion.identity;
         inputHeld=axis.sqrMagnitude>0;
         var travel=inputBasis*new Vector3(axis.x,0,axis.y).normalized;
-        var p=Pos;
+        var from=Pos;
+        var p=from;
         var step=new Vector2(travel.x,travel.z)*(speed*dt);
         if(poseActive)step*=poseSettings.speedScale;
-        Vector2 want=p+step;
-        if(!equipped)want=entrance.Clamp(want);
-        if(Free(new Vector2(want.x,p.y)))p.x=want.x;
-        if(Free(new Vector2(p.x,want.y)))p.y=want.y;
-        var old=player.position;
-        player.position=World(p);
+        if(inputHeld && dt>0)
+        {
+            Vector2 want=from+step;
+            if(!equipped)want=entrance.Clamp(want);
+            if(want.x!=from.x && Free(new Vector2(want.x,p.y)))p.x=want.x;
+            if(want.y!=from.y && Free(new Vector2(p.x,want.y)))p.y=want.y;
+        }
         if(!equipped && entrance.Approach(p,step,Time.unscaledTimeAsDouble) && thought==null)Thought(LimitThought);
-        movement=player.position-old;
+        // Players has a rotated, scaled parent. Writing the same world position back
+        // every frame drifts in local space. Use the resolved planar step for facing.
+        movement=World(p-from,0);
+        walking[0]=movement.sqrMagnitude>StopTolerance*StopTolerance;
+        if(walking[0])player.position=World(p);
+        else movement=Vector3.zero;
         stride+=movement.magnitude*4.8f;
         if(InFirstPerson)UpdateWalkBlend(movement.magnitude,dt);
-        walking[0]=movement.sqrMagnitude>1e-10f;
         if(walking[0])
         {
             idleTime=0;
@@ -360,12 +367,15 @@ public sealed partial class ParkQuest
             var goal=player.position+offset;
             goal.x=Mathf.Clamp(goal.x,-31.8f,19.5f);
             goal.z=Mathf.Clamp(goal.z,-9.65f,32f);
-            var next=Vector3.MoveTowards(a.position,goal,speed*1.75f*dt);
-            var delta=next-a.position;
+            var current=a.position;
+            walking[i]=false;
+            if((goal-current).sqrMagnitude<=StopTolerance*StopTolerance)continue;
+            var next=Vector3.MoveTowards(current,goal,speed*1.75f*dt);
+            var delta=next-current;
+            if(delta.sqrMagnitude<=StopTolerance*StopTolerance)continue;
             a.position=next;
-            walking[i]=delta.sqrMagnitude>1e-10f;
-            if(walking[i])
-                a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(delta),idleTurnSpeed*dt);
+            walking[i]=true;
+            a.rotation=Quaternion.RotateTowards(a.rotation,Quaternion.LookRotation(delta),idleTurnSpeed*dt);
         }
     }
 
