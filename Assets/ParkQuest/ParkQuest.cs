@@ -422,6 +422,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     void WalkAway()
     {
         if(!CanWalkAway)return;
+        call?.Log.Write("Unity 退出对话","检测到移动");
         started=true;
         // Movement can skip the farewell, but cannot cancel an accepted task.
         if(afterReply!=AfterReply.None && afterReply!=AfterReply.Walk)FinishAction();

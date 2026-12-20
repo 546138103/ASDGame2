@@ -19,17 +19,19 @@ public static class ParkShopDialogue
 
     public static string Standby(Role nearby)
     {
-        string merchant=nearby switch {
-            Role.Explorer=>"附近的商人是探险家哥哥（Explorer），他只卖"+Equipment+"。直接问好、询问商品或购买也算向他搭话。",
-            Role.Trader=>"附近的商人是蟋蟀商人（Trader），请孩子捉蟋蟀，每只奖励一枚寻宝币。直接问好或要求捉蟋蟀也算向他搭话。",
-            _=>"附近没有商人。"
+        string scene=nearby switch {
+            Role.Explorer=>"孩子正在探险家哥哥（Explorer）面前。他只卖"+Equipment+"。问商品或价格、说钱不够、要求购买都默认找他。",
+            Role.Trader=>"孩子正在蟋蟀商人（Trader）面前。商人收蟋蟀，每只奖励一枚寻宝币。"+
+                "「我要玩蟋蟀游戏」「我想捉蟋蟀」必须调用 start_dialogue(target=Trader,intent=Hunt)。只问玩法或报酬用 State。",
+            _=>"附近没有商人。没有指明对象的问候保持安静。"
         };
-        return "现在是公园游戏的待机阶段。只判断孩子最新一句话在对谁说，忽略旧对话和上一位角色。"+
-            "随时能呼唤同伴小乐（Le）、小美（Mei）。"+merchant+
-            "明确叫名字、呼唤、问候可交互角色或向对方提出请求时，必须调用 start_dialogue 一次，带上角色和整句的请求。"+
-            "名字和问题在同一句时直接办理请求。例如小乐你帮我看看地图，target=Le、intent=Map。"+
-            "只提及角色、评价角色、自言自语、跟父母说话、目标不在附近、含糊或环境音都不要开启对话，保持安静。"+
-            "例如我觉得小美很可爱不是呼唤。不要回答或追问。工具确认成功后，严格遵守工具提供的角色设定和游戏状态，用一两句中文回应孩子原话，不能让孩子重说。";
+        if(nearby is Role.Explorer or Role.Trader)
+            scene+=$"此时默认交谈对象是{Name(nearby)}（{nearby}）。即使只说「你好」「您好」「嗨」也明确是在向他问好，"+
+                $"必须先调用 start_dialogue(target={nearby},intent=State)。无需叫出商人名字，不要询问在找谁。";
+        return "公园游戏待机。只处理最新一句话，忽略上一位角色。工具成功前禁止直接说话或追问。"+scene+
+            "若明确呼唤伙伴则优先响应小乐（Le）或小美（Mei）。只叫名字用 State，名字和请求在同一句要同时识别，例如「小乐帮我看看地图」用 Le、Map。"+
+            "只提及或评价角色（如「我觉得小美很可爱」）、自言自语、对家长或其他人说话、目标不可用、环境音均保持安静。"+
+            "向可交互角色搭话时必须调用一次 start_dialogue。工具确认成功后严格按返回的角色设定和游戏状态，用一两句中文回应孩子原话，不能让孩子重说。";
     }
 
     const string Common=
@@ -85,18 +87,27 @@ internal sealed class NpcTurns
     readonly HashSet<string> seen=new();
     readonly Func<ParkShopDialogue.Intent,object> act;
     readonly string[] allowed;
-    public readonly object[] Tools;
+    readonly object[] tools;
     readonly Func<Role,Intent,string,object> enter;
     public bool Standby=>role==Role.None;
-    static readonly object StartTool=new {
-        type="function",name="start_dialogue",
-        description="孩子明确向可交互角色搭话时调用。第一句话就提了请求必须同时识别请求，不能要求重复。提及角色但不是跟他说话时不要调用。",
-        parameters=new {type="object",properties=new {
-            target=new {type="string",@enum=new[]{"Explorer","Trader","Le","Mei"},description="探险家哥哥 Explorer，蟋蟀商人 Trader，小乐 Le，小美 Mei"},
-            intent=new {type="string",@enum=new[]{"State","Price","ShortOfMoney","Buy","Hunt","Map","Repair","Lift"},
-                description="打招呼、询问商品或闲聊 State，问价格 Price，没钱 ShortOfMoney，明确要买 Buy，明确要捉蟋蟀 Hunt，请看地图或定位 Map，修理 Repair，搬石头 Lift"}
-        },required=new[]{"target","intent"}}
-    };
+    public object[] ToolsFor(Role nearby)
+    {
+        if(!Standby)return tools;
+        bool merchant=nearby is Role.Explorer or Role.Trader;
+        string greeting=merchant
+            ? $"当前商人是{ParkShopDialogue.Name(nearby)}。单独问好（如你好）调用本函数，target={nearby}，intent=State。"
+            : "附近无商人，没有指明对象的问好不调用。";
+        return new object[]{new {
+            type="function",name="start_dialogue",
+            description=greeting+"明确搭话才调用。第一句带请求要同时识别，只提及角色不调用。",
+            parameters=new {type="object",properties=new {
+                target=new {type="string",@enum=merchant?new[]{nearby.ToString(),"Le","Mei"}:new[]{"Le","Mei"},
+                    description=greeting+"仅明确向小乐或小美说话才选择 Le 或 Mei。"},
+                intent=new {type="string",@enum=new[]{"State","Price","ShortOfMoney","Buy","Hunt","Map","Repair","Lift"},
+                    description="打招呼、询问商品或闲聊 State，问价格 Price，没钱 ShortOfMoney，明确要买 Buy，明确要玩蟋蟀游戏或捉蟋蟀 Hunt，请看地图或定位 Map，修理 Repair，搬石头 Lift"}
+            },required=new[]{"target","intent"}}
+        }};
+    }
     static readonly object EndTool=new {
         type="function",name="end_dialogue",description="孩子在结束本次交流、道别或说要离开时调用。不要仅靠口头告别。",parameters=new {type="object",properties=new {}}
     };
@@ -120,10 +131,10 @@ internal sealed class NpcTurns
         this.enter=enter;
         this.comforting=comforting && role==Role.Mei;
         allowed=Array.ConvertAll(Array.FindAll(ParkShopDialogue.Actions(role),i=>i!=Intent.Hunt && i!=Intent.Comfort && i!=Intent.Leave),i=>i.ToString());
-        if(Standby){Tools=new[]{StartTool};return;}
+        if(Standby)return;
         if(this.comforting)
         {
-            Tools=new object[]{new {
+            tools=new object[]{new {
                 type="function",name="judge_comfort",description="每一轮都先判定孩子本句是否在安慰小美，再根据返回的进度回应。",
                 parameters=new {type="object",properties=new {
                     comforting=new {type="boolean",description="真诚安慰为 true，其他为 false"}
@@ -139,7 +150,7 @@ internal sealed class NpcTurns
                 intent=new {type="string",@enum=allowed}
             },required=new[]{"intent"}}
         };
-        Tools=role==Role.Trader ? new[]{HuntTool,general,EndTool} : new[]{general,EndTool};
+        tools=role==Role.Trader ? new[]{HuntTool,general,EndTool} : new[]{general,EndTool};
     }
 
     public object FirstAction(Intent intent,string original)
@@ -216,9 +227,14 @@ internal sealed class NpcTurns
             Has("一起搬","帮我搬","一起抬","帮我抬","一起推石头","帮我推石头","帮忙搬","来搬石头"))act(Intent.Lift);
     }
 
+    public string IgnoredReason {get; private set;}
     public string Answer(JArray calls)
     {
-        if(calls==null || !waiting)return null;
+        if(calls==null || !waiting)
+        {
+            IgnoredReason=calls==null?"函数数据缺少 items":"尚无有效转写，或本句已处理";
+            return null;
+        }
         var results=new JArray();
         foreach(var call in calls)
         {
@@ -270,7 +286,7 @@ internal sealed class NpcTurns
             results.Add(JObject.FromObject(new {type="message",role="tool",call_id=id,
                 content=new[]{new {type="text",text=JsonConvert.SerializeObject(facts)}}}));
         }
-        if(results.Count==0)return null;
+        if(results.Count==0){IgnoredReason="没有新调用，call_id 缺失或已处理";return null;}
         waiting=false;
         return JsonConvert.SerializeObject(new {type="conversation.item.create",items=results});
     }

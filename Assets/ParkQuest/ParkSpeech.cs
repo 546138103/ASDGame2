@@ -14,6 +14,7 @@ public sealed partial class ParkQuest
 
     void QueueAction(AfterReply action)
     {
+        call?.Log.Write("Unity 安排动作",$"{activeRole}  {action}");
         afterReply=action;
         actionRequestedAt=Time.realtimeSinceStartup;
         if(call!=null)call.FinishingAction=true;
@@ -22,6 +23,7 @@ public sealed partial class ParkQuest
     // Only facts and outcomes go back to the model. Ordinary conversation needs no tool.
     object VoiceAction(Intent intent)
     {
+        call?.Log.Write("Unity 处理意图",$"{activeRole}  {intent}  已排队={afterReply}");
         if(afterReply!=AfterReply.None || activeRole==Role.None || activeRole!=CurrentRole)
             return new {执行=false,原因="当前无法操作"};
         if(intent==Intent.Leave)
@@ -110,6 +112,7 @@ public sealed partial class ParkQuest
     void FinishAction()
     {
         var action=afterReply;
+        call?.Log.Write("Unity 执行动作",$"{activeRole}  {action}");
         // Keep listening for the other child's name without reopening the microphone.
         bool waitingForPartner=action==AfterReply.Lift && !(askedLe && askedMei);
         if((waitingForPartner || action==AfterReply.Walk) && !InComfort && call!=null && call.Failure==null && armed)

@@ -144,6 +144,17 @@ public sealed partial class ParkQuest
             starts++;
             return le.FirstAction(intent,text);
         });
+        foreach(var nearby in new[]{Role.None,Role.Explorer,Role.Trader})
+        {
+            var tool=JObject.FromObject(standby.ToolsFor(nearby).Single());
+            var target=tool["parameters"]["properties"]["target"];
+            var expected=nearby==Role.None?new[]{"Le","Mei"}:new[]{nearby.ToString(),"Le","Mei"};
+            if(!target["enum"].Values<string>().SequenceEqual(expected))
+                throw new InvalidOperationException("standby target scope");
+            if(nearby!=Role.None && (!((string)target["description"]).Contains("target="+nearby) ||
+                !ParkShopDialogue.Standby(nearby).Contains("target="+nearby+",intent=State")))
+                throw new InvalidOperationException("greeting target");
+        }
         JArray Tool(string id,string name,string args="{}")=>new JArray(new JObject{
             ["call_id"]=id,["name"]=name,["arguments"]=args});
         standby.Begin("1","我觉得小美好可爱");standby.FinishDirectReply();

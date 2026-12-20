@@ -126,12 +126,23 @@ public sealed partial class ParkQuest
         else Note("豆包正在聆听，按 V 关闭语音");
     }
 
+    string VoiceContext()=>
+        $"附近={NearbyRole}  当前角色={activeRole}  模式={mode}  "+
+        $"蟋蟀商人距离/半径={Vector2.Distance(Pos,TraderPoint):F2}/{traderMerchant.radius:F2}m  "+
+        $"探险家哥哥距离/半径={Vector2.Distance(Pos,ShopPoint):F2}/{shopMerchant.radius:F2}m";
+
     object StartDialogue(Role target,Intent intent,string original)
     {
         // Check proximity again when the server replies. The player may have moved.
-        if(call==null || listening || mode!=Mode.Walk || Calibrating || MenuOpen ||
-            target==Role.None || (target!=Role.Le && target!=Role.Mei && target!=NearbyRole))
+        string reason=call==null?"连接已关闭":listening?"已有角色在对话":mode!=Mode.Walk?"不在探索模式":
+            Calibrating?"正在校准":MenuOpen?"菜单开启":target==Role.None?"目标为空":
+            target!=Role.Le && target!=Role.Mei && target!=NearbyRole?"目标不在交互范围或另一商人更近":null;
+        if(reason!=null)
+        {
+            call?.Log.Write("Unity 拒绝进入",$"{target} {intent}  {reason}  {VoiceContext()}");
             return new {已开启=false,原因="角色不可交互，保持待机"};
+        }
+        call.Log.Write("Unity 允许进入",$"{target} {intent}  {VoiceContext()}");
         ClearThought();
         activeRole=target;
         var prompt=VoicePrompt(target);
@@ -151,7 +162,8 @@ public sealed partial class ParkQuest
         inComfort=false;
         standbyMerchant=NearbyRole;
         standbyAtStone=AtStone;
-        call.ChangeRole(Role.None,VoicePrompt(Role.None),SpeakerVoice(Role.None));
+        call.Log.Write("Unity 更新待机范围",VoiceContext());
+        call.ChangeRole(Role.None,VoicePrompt(Role.None),SpeakerVoice(Role.None),standbyMerchant);
     }
 
     void PumpVoice()
@@ -192,7 +204,9 @@ public sealed partial class ParkQuest
                 if(activeRole!=Role.None)StopMapAudio();
                 if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
                 call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(activeRole),SpeakerVoice(activeRole),
-                    activeRole,VoiceAction,activeRole==Role.None?null:Opening(activeRole),Crying,StartDialogue);
+                    activeRole,VoiceAction,activeRole==Role.None?null:Opening(activeRole),Crying,StartDialogue,standbyMerchant);
+                call.Log.Context=VoiceContext;
+                call.Log.Write("Unity 当前范围",VoiceContext());
             }
             call.AllowInterruption=allowMerchantInterruption && afterReply==AfterReply.None;
             call.Tick(SpeakerVoice(activeRole));
