@@ -261,8 +261,7 @@ public sealed partial class ParkQuest
         var state=new {
             current=activeRole.ToString(),nearby=NearbyRole.ToString(),
             coins,price,missing=equipped?0:Mathf.Max(0,price-coins),equipped,
-            pendingPurchase=confirmingPurchase,lastCatch,broken,atStone=AtStone,askedLe,askedMei,
-            crying=Crying,comfortCount=rounds,comfortGoal=ComfortGoal
+            pendingPurchase=confirmingPurchase,lastCatch,broken,atStone=AtStone,askedLe,askedMei
         };
         call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
         return ParkShopDialogue.Request(dialogueModel,state,call.History,text);

@@ -273,9 +273,9 @@ public sealed partial class ParkQuest
             throw new Exception("ordinary dialogue not restored");
     }
 
-    void VerifySpeechPipeline()
+    void VerifySpeechPipeline(string speech="小乐，我们来一起玩吧")
     {
-        var fake=new FakeSpeech();
+        var fake=new FakeSpeech {transcript=speech};
         if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
         activeRole=Role.Mei;
         call=new ParkVoiceSession(fake,streamOutput,false);
@@ -291,6 +291,14 @@ public sealed partial class ParkQuest
                 call.Tick(.01f,.8f,false,RequestReply,ChooseVoice,ApplyReply);
                 Thread.Sleep(1);
             }
+            var body=fake.lastRequest;
+            var input=JObject.Parse((string)body["messages"][1]["content"]);
+            var state=input["state"];
+            var fields=body["response_format"]["json_schema"]["schema"]["properties"];
+            if(state["crying"]!=null || state["comfortCount"]!=null || state["comfortGoal"]!=null ||
+                input["history"].Count()!=0 || (string)input["speech"]!=speech || fields["speaker"]["enum"].Count()!=4 ||
+                ((string)body["messages"][0]["content"]).Contains("达到目标简短道谢"))
+                throw new Exception("comfort context leaked into ordinary speech");
             if(activeRole!=Role.Le || fake.sent!=1 || fake.spoken!=1 || fake.voice!=leVoice ||
                call.Caption!="好呀" || streamOutput.clip?.samples!=1600 || afterReply!=AfterReply.None)
                 throw new Exception("one turn, one speaker");
@@ -453,7 +461,10 @@ public sealed partial class ParkQuest
         Check(taskNarration!=null && mapFeedbackPending && review,"early choice preserves narration");
         StopNarration();PlayFrame();
         Check(!mapFeedbackPending,"map feedback resumes");Walk();
+        SelectSpeaker(Role.Mei);
         VerifyComfortConversation();
+        Check(CurrentRole==Role.Mei,"default addressee after comfort");
+        VerifySpeechPipeline("小乐，你在干嘛？");
         broken=true;Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix);
         Check(mode==Mode.Fix && RuleClip(),"repair fallback");Walk();
         Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix,true);Walk();
