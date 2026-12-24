@@ -115,9 +115,9 @@ public static class ParkShopDialogue
             const string guard="台词必须与字段一致。没有对应的游戏请求或对应布尔值为 false 时，不得说游戏已经打开、即将开始或让孩子操作屏幕。普通邀玩只闲聊。例如‘小乐，我们一起玩吧’只回应‘好呀，你想玩什么呢？’，不自行指定游戏。";
             if((bool?)state["crying"]==true)return guard;
             var games=new System.Collections.Generic.List<string>();
-            if((string)state["nearby"]=="Trader")games.Add("仅 Trader 可开启捉蟋蟀。"+Hunt);
-            if((bool?)state["equipped"]==true)games.Add("仅 Le 可开启地图定位。"+Map);
-            if((bool?)state["broken"]==true)games.Add("仅 Le 可开启修理。"+Repair);
+            if((string)state["nearby"]=="Trader")games.Add("仅 Trader 可开启捉蟋蟀。用手抓住蟋蟀，放入右下角口袋。");
+            if((bool?)state["equipped"]==true)games.Add("仅 Le 可开启地图定位。抓握选择自己所在的位置。");
+            if((bool?)state["broken"]==true)games.Add("仅 Le 可开启修理。按大小和形状把上方的螺丝放进下方螺孔。");
             return guard+(games.Count==0?"本轮没有可启动的小游戏。":
                 "只问玩法时解释规则，不启动游戏。确认参加后由 Unity 播放讲解。当前可用的游戏如下。\n"+string.Join("\n",games));
         }
@@ -160,6 +160,17 @@ public static class ParkShopDialogue
         static string[] Lines(int progress,int goal)=>progress>=goal?Cues.Last():Cues[Math.Min(progress,Cues.Length-2)];
         public static string Opening(int progress,int goal)=>progress==0?
             "找不到路了，我好着急……你愿意陪着我吗？":Lines(progress,goal)[0];
+
+        // 每组每句都有独立的缓存位置，轮换台词时不会互相覆盖。
+        public static string Slot(string line)
+        {
+            for(int i=0;i<Cues.Length;i++)
+            {
+                int j=Array.IndexOf(Cues[i],line);
+                if(j>=0)return $"comfort-{i}-{j}";
+            }
+            return "comfort-opening";
+        }
 
         public JObject Request(string model,JArray history,string speech)
         {

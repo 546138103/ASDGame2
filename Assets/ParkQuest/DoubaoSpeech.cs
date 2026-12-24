@@ -28,7 +28,8 @@ internal sealed class DoubaoSpeech : IParkSpeech
     static readonly HttpClient Http=new(new HttpClientHandler {AllowAutoRedirect=false,Proxy=WebRequest.DefaultWebProxy});
     readonly string speechKey=Key("HUOSHAN_YINQING_API_KEY");
     readonly string textKey=Key("HUOSHAN_FANGZHOU_API_KEY");
-    internal bool Configured=>speechKey!=null && textKey!=null;
+    internal bool CanSynthesize=>speechKey!=null;
+    internal bool Configured=>CanSynthesize && textKey!=null;
     static string Key(string name)
     {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN

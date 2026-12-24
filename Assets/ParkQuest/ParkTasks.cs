@@ -59,7 +59,7 @@ public sealed partial class ParkQuest
         ready=Time.time+.65f;
         if(game==Mode.Hunt){timeLeft=huntSeconds;spawn=0;}
         if(game==Mode.Fix){timeLeft=repairSeconds;FillTray();}
-        if(!narrated)PlayLocalRules();
+        if(!narrated && readAloud)StartRules();
         StopPoseCapture(useCamera);
         if(useCamera)hands.Open(cameraIndex,webcam);
     }

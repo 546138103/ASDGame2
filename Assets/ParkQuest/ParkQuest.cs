@@ -70,7 +70,14 @@ public sealed partial class ParkQuest : MonoBehaviour
     void StopMapAudio()
     {
         if(speaking!=null)StopCoroutine(speaking);
+        pendingThought=null;
         if(voice)voice.Stop();
+        if(generatedThought)
+        {
+            if(voice && voice.clip==generatedThought)voice.clip=null;
+            Destroy(generatedThought);
+            generatedThought=null;
+        }
     }
     float MapAudio(params AudioClip[] clips)
     {
@@ -134,6 +141,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         PrepareWorld();
         PrepareArt();
         InitializeSpeaker();
+        fixedAudio=new ParkVoiceCache();
         armed=voiceOnStart;
 #if UNITY_EDITOR
         CollectThoughtAudio();
@@ -147,6 +155,8 @@ public sealed partial class ParkQuest : MonoBehaviour
     const string StoneThought="呀，石头太重我搬不动";
     [Min(1),InspectorName("心声最短显示时间（秒）")] public float thoughtSeconds=3.5f;
     [SerializeField,HideInInspector] AudioClip[] thoughtClips;
+    System.Threading.Tasks.Task<float[]> pendingThought;
+    AudioClip generatedThought;
     string thought;
     float thoughtRemaining;
 
@@ -166,7 +176,9 @@ public sealed partial class ParkQuest : MonoBehaviour
                 string path=UnityEditor.AssetDatabase.GUIDToAssetPath(id);
                 string key=ThoughtKey(System.IO.Path.GetFileNameWithoutExtension(path));
                 if(key!=ThoughtKey(IntroThought) && key!=ThoughtKey(LimitThought) &&
-                    key!=ThoughtKey(FaultThought) && key!=ThoughtKey(StoneThought))continue;
+                    key!=ThoughtKey(FaultThought) && key!=ThoughtKey(StoneThought) &&
+                    key!=ThoughtKey(ParkShopDialogue.Prompts.Hunt) && key!=ThoughtKey(ParkShopDialogue.Prompts.Map) &&
+                    key!=ThoughtKey(ParkShopDialogue.Prompts.Repair))continue;
                 var clip=UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(path);
                 if(clip)clips.Add(clip);
             }
@@ -187,10 +199,27 @@ public sealed partial class ParkQuest : MonoBehaviour
         StopMapAudio();
         thought=line;
         thoughtRemaining=Mathf.Max(1,introShowing?introSeconds:thoughtSeconds);
-        if(!readAloud || thoughtClips==null)return;
-        var clip=Array.Find(thoughtClips,c=>c && c.name==line);
-        if(!clip)clip=Array.Find(thoughtClips,c=>c && ThoughtKey(c.name)==ThoughtKey(line));
-        if(!clip)return;
+        if(!readAloud)return;
+        var clip=ManualRecording(line);
+        if(clip){PlayThought(clip);return;}
+        string slot=line switch {
+            IntroThought=>"thought-intro",LimitThought=>"thought-limit",
+            FaultThought=>"thought-fault",StoneThought=>"thought-stone",
+            _=>throw new ArgumentException(nameof(line))
+        };
+        pendingThought=fixedAudio.Load(slot,line,ThoughtVoice,FixedSpeechSource());
+    }
+
+    AudioClip ManualRecording(string line)
+    {
+        if(thoughtClips==null)return null;
+        var exact=Array.Find(thoughtClips,c=>c && c.name==line);
+        if(exact)return exact;
+        return Array.Find(thoughtClips,c=>c && ThoughtKey(c.name)==ThoughtKey(line));
+    }
+
+    void PlayThought(AudioClip clip)
+    {
         voice.clip=clip;
         voice.Play();
         thoughtRemaining=Mathf.Max(thoughtRemaining,clip.length+.15f);
@@ -206,6 +235,21 @@ public sealed partial class ParkQuest : MonoBehaviour
     void TickThought(float delta,bool skip)
     {
         if(thought==null)return;
+        if(!skip && pendingThought!=null && pendingThought.IsCompleted)
+        {
+            var task=pendingThought;
+            pendingThought=null;
+            try
+            {
+                var data=task.GetAwaiter().GetResult();
+                if(data!=null)
+                {
+                    generatedThought=ParkVoiceCache.Clip(thought,data);
+                    PlayThought(generatedThought);
+                }
+            }
+            catch(Exception e){Debug.LogWarning("[心声] 保留文字提示 "+e.GetType().Name);}
+        }
         thoughtRemaining-=Mathf.Min(delta,.1f);
         if(!skip && thoughtRemaining>0)return;
         ClearThought();
@@ -557,6 +601,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void OnDestroy()
     {
+        StopMapAudio();
         entrance?.Dispose();
         hands.Dispose();
         StopVoice();

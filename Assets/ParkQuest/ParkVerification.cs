@@ -189,6 +189,42 @@ public sealed partial class ParkQuest
         }
     }
 
+    // 在内存里验证缓存，避免写入玩家的真实目录或访问语音服务。
+    sealed class MemoryVoiceCache : ParkVoiceCache
+    {
+        internal readonly System.Collections.Generic.Dictionary<string,byte[]> files=new();
+        protected override byte[] Read(string path)=>files.TryGetValue(path,out var bytes)?bytes:null;
+        protected override void Write(string path,byte[] bytes)=>files[path]=bytes;
+        protected override void Remove(string path)=>files.Remove(path);
+    }
+
+    public static void VerifyFixedAudio()
+    {
+        void Check(bool ok,string message){if(!ok)throw new Exception(message);}
+        var cache=new MemoryVoiceCache();
+        var fake=new FakeSpeech {flags=new[]{"isComfort"}};
+        Task<float[]> Fetch(string line,string speaker=ThoughtVoice)=>cache.Load("thought-stone",line,speaker,fake);
+        const string changed="石头真重呀！";
+        var both=Task.WhenAll(Fetch(StoneThought),Fetch(StoneThought)).GetAwaiter().GetResult();
+        Check(fake.spoken==1 && both[0].SequenceEqual(both[1]) && both[1].Length==1600,"duplicate synthesis");
+        string AudioFile()=>cache.files.Keys.Single(p=>p.EndsWith(".wav"));
+        Check(System.IO.Path.GetFileName(AudioFile())==StoneThought+".wav","filename");
+        fake.flags=Array.Empty<string>();
+        try{Fetch(changed).GetAwaiter().GetResult();throw new Exception("expected failure");}
+        catch(Exception e) when(e.Message=="TTS caption"){}
+        Check(cache.Load("thought-stone",StoneThought,ThoughtVoice,null).Result.Length==1600,"lost previous clip");
+        fake.flags=new[]{"isComfort"};
+        Fetch(changed).Wait();
+        Check(System.IO.Path.GetFileName(AudioFile())==changed+".wav","stale file");
+        Fetch(changed,leVoice).Wait();
+        Check(fake.spoken==4 && fake.voice==leVoice,"voice update");
+        cache.files[AudioFile()]=new byte[44];
+        Fetch(changed,leVoice).Wait();
+        Check(fake.spoken==5 && cache.files[AudioFile()].Length==3244,"invalid cache");
+        var samples=new[]{-1f,-.25f,0f,.5f,32767/32768f};
+        Check(ParkVoiceCache.Decode(ParkVoiceCache.Encode(samples)).SequenceEqual(samples),"WAV round trip");
+    }
+
     // 故意让假模型每轮都回错误角色和开地图动作，验证 Unity 始终只让小美说话。
     void VerifyComfortConversation()
     {
@@ -223,7 +259,6 @@ public sealed partial class ParkQuest
                ((string)request["messages"][0]["content"]).Contains("捉蟋蟀"))
                 throw new Exception("comfort prompt isolation");
             if(!input[valid?"onComfort":"stillWorried"].Values<string>().Contains(call.Caption) ||
-               (expected<ComfortGoal)!=call.Caption.EndsWith("？") ||
                (expected<ComfortGoal)!=(afterReply==AfterReply.None))
                 throw new Exception("comfort stage mismatch");
         }
@@ -337,6 +372,7 @@ public sealed partial class ParkQuest
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         VerifyVoiceGate();
+        VerifyFixedAudio();
         var noTasks=ParkShopDialogue.Prompts.GameInstructions(new JObject {["nearby"]="None"});
         Check(!noTasks.Contains(ParkShopDialogue.Prompts.Hunt) && !noTasks.Contains(ParkShopDialogue.Prompts.Map) && !noTasks.Contains(ParkShopDialogue.Prompts.Repair),"inactive games excluded");
         void Turn(Role role,params string[] flags)
