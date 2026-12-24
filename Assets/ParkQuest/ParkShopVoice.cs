@@ -26,6 +26,8 @@ public sealed partial class ParkQuest
     [InspectorName("方舟文本模型")] public string dialogueModel="doubao-seed-2-1-lite-260915";
     [InspectorName("开始说话音量 (RMS)"),Tooltip("最低音量门槛，环境底噪偏高时自动上调。"),Range(.001f,.08f)] public float voiceThreshold=.012f;
     [InspectorName("停顿断句时长（秒）"),Range(.3f,2)] public float voiceSilence=.8f;
+    [InspectorName("人物提示词与游戏规则")] public ParkShopDialogue.Prompts prompts=new();
+    [InspectorName("讲解等待上限（秒）"),Range(1,10)] public float ruleTimeout=4;
     ParkVoiceSession call;
     DoubaoSpeech provider;
     AudioSource streamOutput;
@@ -78,6 +80,7 @@ public sealed partial class ParkQuest
     }
 
     ParkVoiceSession taskNarration;
+    float narrationDeadline;
 
     void StopNarration()
     {
@@ -91,7 +94,7 @@ public sealed partial class ParkQuest
         var reply=session.GameReply;
         if(reply==null)return;
         ApplyReply(reply);
-        // 把本轮 TTS 转交给小游戏。先释放麦克风，切换界面时保留合成请求。
+        // 普通聊天沿用模型原话。小游戏只合成一次配置好的讲解，避免只读到一句“好呀”。
         session.Log.Write("Unity 执行动作",$"{activeRole}  {afterReply}  同步讲解");
         session.DetachNarration();
         call=null;
@@ -99,6 +102,15 @@ public sealed partial class ParkQuest
         {
             FinishAction(true);
             taskNarration=session;
+            string line=prompts.Instruction(reply);
+            if(string.IsNullOrWhiteSpace(line))
+            {
+                StopNarration();
+                PlayLocalRules();
+                return;
+            }
+            narrationDeadline=Time.realtimeSinceStartup+Mathf.Max(1f,ruleTimeout);
+            session.Speak(line.Trim(),SpeakerVoice(reply.speaker));
         }
         catch{session.Dispose();throw;}
     }
@@ -109,7 +121,16 @@ public sealed partial class ParkQuest
         try
         {
             taskNarration.PlayReadyAudio(null);
-            if(taskNarration.ConversationVisible && !taskNarration.Speaking)StopNarration();
+            if(taskNarration.ConversationVisible)
+            {
+                if(!taskNarration.Speaking)StopNarration();
+            }
+            else if(Time.realtimeSinceStartup>=narrationDeadline)
+            {
+                taskNarration.Log.Write("规则讲解","等待超时，切换为本地录音");
+                StopNarration();
+                PlayLocalRules();
+            }
         }
         catch(Exception e)
         {
@@ -207,7 +228,7 @@ public sealed partial class ParkQuest
             crying=Crying,comfortCount=rounds,comfortGoal=ComfortGoal
         };
         call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
-        return ParkShopDialogue.Request(dialogueModel,state,call.History,text);
+        return ParkShopDialogue.Request(dialogueModel,state,call.History,text,prompts);
     }
 
     sealed class InvalidNpcReply : Exception {}
@@ -525,8 +546,8 @@ internal sealed class ParkVoiceSession : IDisposable
             Log.Decision((string)result["choices"][0]["message"]["content"]);
             string voice=chooseVoice(pending);
             chat=null;
-            Speak(pending.reply,voice);
             if(GameReply!=null)return;
+            Speak(pending.reply,voice);
         }
         if(tts!=null && tts.IsCompleted){PlayReadyAudio(apply);return;}
         Capture(Mathf.Max(.0001f,threshold),silence,interrupt);
@@ -540,7 +561,8 @@ internal sealed class ParkVoiceSession : IDisposable
         CloseMic();
         ReleaseAudio();
         pending=null;
-        Caption=line;
+        Caption="";
+        ConversationVisible=false;
         History.Clear();
     }
 

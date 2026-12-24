@@ -141,7 +141,8 @@ public sealed partial class ParkQuest
         public Role speaker=Role.Le;
         public string[] flags=Array.Empty<string>();
         public int sent,spoken;
-        public string voice;
+        public string voice,spokenText;
+        public bool holdSpeech;
         public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
         {
             var input=frames.GetConsumingEnumerable(token).Single();
@@ -167,11 +168,19 @@ public sealed partial class ParkQuest
             }}}));
         }
 
+        static async Task<float[]> SlowResponse(CancellationToken token)
+        {
+            await Task.Delay(Timeout.Infinite,token).ConfigureAwait(false);
+            return Array.Empty<float>();
+        }
+
         public Task<float[]> Synthesize(string line,string speaker,CancellationToken token)
         {
             spoken++;
             voice=speaker;
-            if(line!="好呀")throw new Exception("TTS caption");
+            spokenText=line;
+            if(holdSpeech)return SlowResponse(token);
+            if(flags.Length==0 && line!="好呀")throw new Exception("TTS caption");
             var row=new JObject {["code"]=0,["data"]=Convert.ToBase64String(new byte[1600])}.ToString(Newtonsoft.Json.Formatting.None);
             return Task.FromResult(DoubaoSpeech.ReadPcm(row+"\n"+row+"\n{\"code\":20000000}"));
         }
@@ -230,9 +239,9 @@ public sealed partial class ParkQuest
         }
     }
 
-    void VerifyNarratedGame(Role speaker,string flag,Mode expected)
+    void VerifyNarratedGame(Role speaker,string flag,Mode expected,bool delay=false)
     {
-        var fake=new FakeSpeech {speaker=speaker,flags=new[]{flag}};
+        var fake=new FakeSpeech {speaker=speaker,flags=new[]{flag},holdSpeech=delay};
         activeRole=CurrentRole;
         call=new ParkVoiceSession(fake,streamOutput,false);
         call.StartInput();call.Append(new byte[640]);call.EndInput();
@@ -245,13 +254,29 @@ public sealed partial class ParkQuest
         }
         if(mode!=expected || taskNarration==null || taskNarration.ConversationVisible || call!=null)
             throw new Exception("game must open before speech playback");
-        while(!taskNarration.ConversationVisible && clock.ElapsedMilliseconds<2000)
+        if(delay)
+        {
+            var previous=readAloud;
+            var muted=voice.mute;
+            try
+            {
+                readAloud=true;
+                voice.mute=true;
+                narrationDeadline=Time.realtimeSinceStartup-1;
+                PumpNarration();
+                if(taskNarration!=null || !RuleClip() || voice.clip!=RuleClip())throw new Exception("missing timeout fallback");
+                StopMapAudio();
+            }
+            finally{readAloud=previous;voice.mute=muted;}
+            return;
+        }
+        while(taskNarration!=null && !taskNarration.ConversationVisible && clock.ElapsedMilliseconds<2000)
         {
             PumpNarration();
             Thread.Sleep(1);
         }
         Display();
-        if(!taskNarration.ConversationVisible || fake.spoken!=1 || fake.voice!=SpeakerVoice(speaker) ||
+        if(taskNarration==null || !taskNarration.ConversationVisible || fake.spokenText!=prompts.Instruction(Example(speaker,flag)) || fake.spoken!=1 || fake.voice!=SpeakerVoice(speaker) ||
             UI["talk"].rect.gameObject.activeSelf || !UI["tools"].rect.gameObject.activeSelf)
             throw new Exception("game narration and UI");
     }
@@ -260,6 +285,8 @@ public sealed partial class ParkQuest
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         VerifyVoiceGate();
+        var noTasks=prompts.GameInstructions(new JObject {["nearby"]="None"});
+        Check(!noTasks.Contains(prompts.hunt) && !noTasks.Contains(prompts.map) && !noTasks.Contains(prompts.repair),"inactive games excluded");
         void Turn(Role role,params string[] flags)
         {
             if(mode==Mode.Walk)SyncWalkRole();
@@ -281,6 +308,7 @@ public sealed partial class ParkQuest
         Reject(o=>o["speaker"]="Unknown");
         Reject(o=>o["invented"]=true);
         Check(ParkReply.Schema()["required"].Count()==11,"uniform schema");
+        Check(((JObject)ParkReply.Schema()["properties"]).Properties().All(p=>!string.IsNullOrWhiteSpace((string)p.Value["description"])),"schema descriptions");
         armed=introShowing=useCamera=readAloud=false;
         StopVoice();Walk();player.position=World(start);
         InitializeSpeaker();SyncWalkRole();
@@ -327,12 +355,20 @@ public sealed partial class ParkQuest
         Turn(Role.Explorer,"confirmPurchase");
         Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"duplicate payment");
         FinishAction();
-        Check(equipped && coins==1,"purchase");
+        Check(equipped && coins==1 && gearNotice && gearNotice.gameObject.activeSelf && mapBadge && detectorBadge,"purchase notice");
+        gearReceivedAt-=gearNoticeSeconds+1;UpdateGearNotice();
+        Check(!gearNotice.gameObject.activeSelf,"notice expires");
         Friend(true);VerifyNarratedGame(Role.Le,"wantOpenMap",Mode.Map);
-        Check(mode==Mode.Map,"map");Grab(MapPoint(Pos));Check(taskNarration==null,"no overlapping map speech");Walk();
+        Check(mode==Mode.Map,"map");
+        OnApplicationFocus(false);
+        Grab(MapPoint(Pos));
+        Check(taskNarration!=null && mapFeedbackPending && review,"early choice preserves narration");
+        StopNarration();PlayFrame();
+        Check(!mapFeedbackPending,"map feedback resumes");Walk();
         Comfort();VerifyComfortTurns();
-        broken=true;Friend(true);Turn(Role.Le,"wantRepair");FinishAction();
-        Check(mode==Mode.Fix,"repair");Walk();
+        broken=true;Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix);
+        Check(mode==Mode.Fix && RuleClip(),"repair fallback");Walk();
+        Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix,true);Walk();
         broken=false;lit=heavy=repaired=true;
         player.position=World(treasure+Vector2.up*hitRadius*.9f);
         Friend(true);Turn(Role.Le,"wantMoveStone");FinishAction();

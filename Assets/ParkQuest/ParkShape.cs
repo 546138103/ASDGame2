@@ -5,7 +5,7 @@ using UnityEngine.UI;
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class ParkShape : MaskableGraphic
 {
-    public enum Kind { Panel, Grass, Screw, Socket, Hand, Pose }
+    public enum Kind { Panel, Grass, Screw, Socket, Hand, Pose, TreasureMap, Detector }
     public Kind kind;
     [Min(0)] public float radius=16;
     [Range(0,8)] public int specimen;
@@ -75,6 +75,47 @@ public sealed class ParkShape : MaskableGraphic
         }
         void Dot(Vector2 at,float size,Color c)=>Panel(at,Vector2.one*size,size*.5f,c);
         if(kind==Kind.Panel){Panel(p,r.size,radius,color);return;}
+        if(kind==Kind.TreasureMap || kind==Kind.Detector)
+        {
+            Color ink=new Color32(21,65,68,255),gold=new Color32(255,197,66,255);
+            Color jade=new Color32(9,133,114,255),mint=new Color32(124,237,197,255);
+            Dot(p,76,color);
+            Vector2 At(float x,float y)=>p+new Vector2(x,y);
+            if(kind==Kind.TreasureMap)
+            {
+                // 三折地图和一条小路。
+                for(int i=0;i<3;i++)
+                {
+                    float x=-25+i*16;
+                    float y=i==1?4:-2,dy=i==1?-6:6;
+                    int n=vh.currentVertCount;
+                    Color paper=i==1?gold:new Color32(255,233,157,255);
+                    Vertex(At(x,y+17),paper);Vertex(At(x+16,y+dy+17),paper);
+                    Vertex(At(x+16,y+dy-17),paper);Vertex(At(x,y-17),paper);
+                    vh.AddTriangle(n,n+1,n+2);vh.AddTriangle(n,n+2,n+3);
+                    Line(At(x,y+17),At(x+16,y+dy+17),2,ink);
+                    Line(At(x,y-17),At(x+16,y+dy-17),2,ink);
+                }
+                Line(At(-25,-19),At(-25,15),2,ink);Line(At(23,-13),At(23,21),2,ink);
+                for(int i=0;i<7;i++)Dot(At(-18+4*i,-6+5*Mathf.Sin(i*1.1f)),3,ink);
+                Dot(At(12,9),14,new Color32(226,78,56,255));Dot(At(12,9),5,Color.white);
+            }
+            else
+            {
+                Line(At(0,11),At(0,24),4,ink);Dot(At(0,25),8,gold);
+                Panel(At(0,-3),new Vector2(34,45),9,ink);
+                Panel(At(0,-3),new Vector2(29,40),7,jade);
+                Dot(At(0,4),22,ink);Dot(At(0,4),15,jade);Dot(At(0,4),6,mint);
+                Line(At(0,4),At(7,11),2,mint);
+                Panel(At(0,-14),new Vector2(12,4),2,gold);
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    Line(At(sign*9,21),At(sign*16,26),3,jade);
+                    Line(At(sign*11,16),At(sign*21,17),3,jade);
+                }
+            }
+            return;
+        }
         if(kind==Kind.Grass)
         {
             for(int i=0;i<135;i++)

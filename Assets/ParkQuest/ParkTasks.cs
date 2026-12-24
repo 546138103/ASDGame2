@@ -21,10 +21,30 @@ public sealed partial class ParkQuest
     float timeLeft,spawn,ready,answerTime;
     Vector2 pointer,answer;
     bool lastGrip,handDrag,correct,review;
+    bool mapFeedbackPending;
+    AudioClip RuleClip()=>mode switch {
+        Mode.Map=>邀请定位?邀请定位:Resources.Load<AudioClip>("Park/Voice/map"),
+        Mode.Hunt=>Resources.Load<AudioClip>("Park/Voice/play"),
+        Mode.Fix=>Resources.Load<AudioClip>("Park/Voice/repair"),
+        _=>null
+    };
+
     void PlayLocalRules()
     {
-        if(mode==Mode.Map)MapAudio(邀请定位?邀请定位:Resources.Load<AudioClip>("Park/Voice/map"));
-        else if(mode==Mode.Hunt)Speak("play");
+        if(!readAloud)return;
+        var clip=RuleClip();
+        if(!clip){Debug.LogWarning($"[公园寻宝] 缺少 {mode} 规则录音");return;}
+        StopMapAudio();
+        voice.clip=clip;
+        voice.Play();
+    }
+
+    void PlayMapFeedback()
+    {
+        mapFeedbackPending=false;
+        AudioClip[] directions={前方,右前方,右方,右后方,后方,左后方,左方,左前方};
+        float duration=correct?MapAudio(思考,答对,directions[Direction]):MapAudio(思考,答错);
+        answerTime=Mathf.Max(answerTime,Time.unscaledTime+duration);
     }
 
     void Begin(Mode game,bool narrated=false)
@@ -33,6 +53,7 @@ public sealed partial class ParkQuest
         StopVoice();
         StopMapAudio();
         mode=game;
+        mapFeedbackPending=false;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
         toastUntil=0;
         ready=Time.time+.65f;
@@ -78,6 +99,12 @@ public sealed partial class ParkQuest
         if(Input.GetKeyDown(KeyCode.Escape) && !review) {LeaveTask();return;}
         if(review)
         {
+            if(mapFeedbackPending)
+            {
+                // 先显示选点，再等规则读完才播放答题录音，两条语音不会互相打断。
+                if(taskNarration!=null || voice.isPlaying)return;
+                PlayMapFeedback();
+            }
             if(Time.unscaledTime>=answerTime)
             {
                 ReturnToPark(true);
@@ -120,14 +147,13 @@ public sealed partial class ParkQuest
         }
         else if(mode==Mode.Map && !review && atlasRect.Contains(p))
         {
-            StopNarration();
             answer=p;
             var delta=MapPoint(Pos)-p;
             correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
             review=true;
-            AudioClip[] directions={前方,右前方,右方,右后方,后方,左后方,左方,左前方};
-            float duration=correct?MapAudio(思考,答对,directions[Direction]):MapAudio(思考,答错);
-            answerTime=Time.unscaledTime+Mathf.Max(mapReviewSeconds,duration,1f);
+            answerTime=Time.unscaledTime+Mathf.Max(mapReviewSeconds,1f);
+            mapFeedbackPending=taskNarration!=null || voice.isPlaying;
+            if(!mapFeedbackPending)PlayMapFeedback();
             if(correct)fx.PlayOneShot(ding);
         }
     }

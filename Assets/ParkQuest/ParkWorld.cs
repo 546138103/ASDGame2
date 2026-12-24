@@ -250,7 +250,8 @@ public sealed partial class ParkQuest
 
     void OnApplicationFocus(bool focused)
     {
-        if(!focused){StopVoice();entrance?.Hide();}
+        // 启动摄像头或切换窗口可能短暂失焦。小游戏已关闭麦克风，保留这一轮的规则音频。
+        if(!focused){if(!Playing)StopVoice();entrance?.Hide();}
         if(!focused && poseCamera!=null)StopPoseCapture(false);
         if(focused || !lookCaptured)return;
         cursorFree=true;

@@ -95,6 +95,7 @@ public sealed partial class ParkQuest
         if(introShowing)UI.Show("mic",false);
         UI.Label("mic",call!=null?(call.Connected?(listening?"关闭语音 V":ParkShopDialogue.Name(activeRole)+"  V"):"连接中 V"):armed?"关闭语音 V":"角色语音 V");
         DisplayRewards();
+        UpdateGearNotice();
         bool sad=Crying;
         UI.Show("tears",sad);
         bool voiceTalking=listening && !calibrating;
@@ -197,7 +198,7 @@ public sealed partial class ParkQuest
         if(map)
         {
             UI.Show("exit",!review);
-            if(review)UI.Label("guide","已选择位置，"+Mathf.Max(1,Mathf.CeilToInt(answerTime-Time.unscaledTime))+" 秒后返回公园");
+            if(review)UI.Label("guide",mapFeedbackPending?"已选择位置，看看两个点吧":"已选择位置，"+Mathf.Max(1,Mathf.CeilToInt(answerTime-Time.unscaledTime))+" 秒后返回公园");
         }
         else UI.Show("exit",true);
         UI.Label("timer",Mathf.CeilToInt(Mathf.Max(0,timeLeft))+" 秒");
@@ -374,5 +375,86 @@ public sealed partial class ParkQuest
         }
         walletText.text=Mathf.Max(0,coins-flying.Count)+"  寻宝币";
         wallet.localScale=Vector3.one*(1+.13f*Mathf.Sin(Mathf.PI*Mathf.Clamp01((now-lastDeposit)/.28f)));
+    }
+
+    [Header("获得装备反馈")]
+    [Min(1),InspectorName("展示时长（秒）")] public float gearNoticeSeconds=4;
+    CanvasGroup gearNotice;
+    RectTransform mapBadge,detectorBadge;
+    float gearReceivedAt;
+
+    void ShowGearNotice()
+    {
+        gearReceivedAt=Time.unscaledTime;
+        if(!gearNotice)BuildGearNotice();
+        gearNotice.gameObject.SetActive(true);
+        gearNotice.transform.SetAsLastSibling();
+        UpdateGearNotice();
+    }
+
+    void BuildGearNotice()
+    {
+        Color ink=new Color32(21,65,68,255);
+        var panel=Badge(UI.stage,"获得装备",new Color32(255,249,231,255),new Vector2(542,120),28);
+        gearNotice=panel.gameObject.AddComponent<CanvasGroup>();
+        gearNotice.blocksRaycasts=false;
+        var shadow=panel.gameObject.AddComponent<UnityEngine.UI.Shadow>();
+        shadow.effectColor=new Color(0,.12f,.13f,.26f);
+        shadow.effectDistance=new Vector2(0,-6);
+        var root=panel.rectTransform;
+        RectTransform Part(string name,float x,float y,float width,float height,Color color,float radius)
+        {
+            var part=Badge(root,name,color,new Vector2(width,height),radius);
+            part.rectTransform.anchoredPosition=new Vector2(x,y);
+            return part.rectTransform;
+        }
+        void Label(string text,float x,float y,int size,Color color,bool center=false)
+        {
+            var label=Instantiate(UI["coins"].text,root);
+            var rect=label.rectTransform;
+            rect.anchorMin=rect.anchorMax=rect.pivot=Vector2.one*.5f;
+            rect.sizeDelta=new Vector2(center?196:162,34);
+            rect.anchoredPosition=new Vector2(x,y);
+            label.name=label.text=text;
+            label.raycastTarget=false;
+            label.fontSize=size;
+            label.color=color;
+            label.alignment=center?TMPro.TextAlignmentOptions.Center:TMPro.TextAlignmentOptions.MidlineLeft;
+        }
+        Part("标题底色",0,58,202,42,green,21);
+        Label("获得探险装备",0,58,22,Color.white,true);
+        Part("分隔线",0,-6,2,60,new Color32(218,219,194,255),1);
+        mapBadge=Part("寻宝图图标",-211,-6,76,76,new Color32(255,231,158,255),38);
+        detectorBadge=Part("探测仪图标",56,-6,76,76,new Color32(197,241,224,255),38);
+        mapBadge.GetComponent<ParkShape>().kind=ParkShape.Kind.TreasureMap;
+        detectorBadge.GetComponent<ParkShape>().kind=ParkShape.Kind.Detector;
+        Label("寻宝图",-76,9,24,ink);
+        Label("看看你在哪里",-76,-22,17,green);
+        Label("探测仪",190,9,24,ink);
+        Label("越近响得越快",190,-22,17,green);
+        fx.PlayOneShot(ding);
+    }
+
+    void UpdateGearNotice()
+    {
+        if(!gearNotice || !gearNotice.gameObject.activeSelf)return;
+        float t=Time.unscaledTime-gearReceivedAt;
+        float left=gearNoticeSeconds-t;
+        if(left<=0 || Playing || mode==Mode.Win || mode==Mode.Reveal)
+        {
+            gearNotice.gameObject.SetActive(false);
+            return;
+        }
+        float appear=Mathf.SmoothStep(0,1,t/.22f);
+        float fade=Mathf.SmoothStep(0,1,left/.28f);
+        gearNotice.alpha=appear*fade;
+        gearNotice.transform.position=UI.FromStage(new Vector2(640,209-26*(1-appear)-18*(1-fade)));
+        float Pop(float elapsed)
+        {
+            float u=Mathf.Clamp01(elapsed/.32f);
+            return Mathf.SmoothStep(.5f,1,u)+.22f*Mathf.Sin(u*Mathf.PI);
+        }
+        mapBadge.localScale=Vector3.one*Pop(t-.06f);
+        detectorBadge.localScale=Vector3.one*Pop(t-.22f);
     }
 }

@@ -80,6 +80,7 @@ public sealed partial class ParkQuest
     {
         if(equipped || coins<price)return;
         coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
+        ShowGearNotice();
     }
 
     void FinishAction(bool narrated=false)
