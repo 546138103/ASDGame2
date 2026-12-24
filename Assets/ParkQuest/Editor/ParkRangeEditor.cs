@@ -71,8 +71,8 @@ public sealed class ParkRangeEditor : Editor
             EditorGUI.BeginChangeCheck();
             bool showJson=EditorGUILayout.Toggle(new GUIContent("豆包 JSON 日志",
                 "控制 LogRawJson。与 Park Quest 菜单同步，仅本次编辑器会话有效。对话文字会写入 Editor.log，不含音频分块。"),
-                DoubaoRealtime.ShowRawJson);
-            if(EditorGUI.EndChangeCheck())DoubaoRealtime.ShowRawJson=showJson;
+                ParkVoiceLog.ShowRawJson);
+            if(EditorGUI.EndChangeCheck())ParkVoiceLog.ShowRawJson=showJson;
         }
         if(serializedObject.ApplyModifiedProperties())SceneView.RepaintAll();//Inspector面板发生变化时，刷新Scene视图
     }

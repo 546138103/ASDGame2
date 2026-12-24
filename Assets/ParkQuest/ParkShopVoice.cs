@@ -1,11 +1,16 @@
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using System;
 using UnityEngine;
 using Role=ParkShopDialogue.Role;
 
 public sealed partial class ParkQuest
 {
-    [Header("豆包 3.0 · 实时语音")]
-    [InspectorName("默认启用语音"),Tooltip("探索和交谈时持续向豆包发送麦克风音频，可能产生费用。按 V 关闭。")]
+    [Header("豆包 · 语音识别、结构化对话和语音合成")]
+    [InspectorName("默认启用语音"),Tooltip("探索和交谈时检测到声音后向豆包发送本句音频，可能产生费用。按 V 关闭。")]
     public bool voiceOnStart=true;
     [InspectorName("允许插话"),Tooltip("外放时建议关闭，戴耳机时可开启。")]
     public bool allowMerchantInterruption;
@@ -18,7 +23,11 @@ public sealed partial class ParkQuest
     [InspectorName("小美 · 音色")]
     public string meiVoice="zh_female_tuanzi_uranus_bigtts";
     [Min(1)] public float introSeconds=6;
-    DoubaoRealtime call;
+    [InspectorName("方舟文本模型")] public string dialogueModel="doubao-seed-2-1-lite-260915";
+    [InspectorName("开始说话音量 (RMS)"),Range(.001f,.08f)] public float voiceThreshold=.012f;
+    [InspectorName("停顿断句时长（秒）"),Range(.3f,2)] public float voiceSilence=.8f;
+    ParkVoiceSession call;
+    DoubaoSpeech provider;
     AudioSource streamOutput;
     bool armed,introShowing;
     Role activeRole;
@@ -50,30 +59,6 @@ public sealed partial class ParkQuest
         Role.Explorer=>explorerVoice,Role.Trader=>traderVoice,
         Role.Le=>leVoice,Role.Mei=>meiVoice,_=>throw new ArgumentException(nameof(role))
     };
-
-    string VoicePrompt(Role role)
-    {
-        var prompt=$"你现在就是{ParkShopDialogue.Name(role)}。孩子说想和你说话时，直接用第一人称回应，不转达、不找人。"+
-            ParkShopDialogue.Instructions(role,price);
-        if(role==Role.Mei && Crying)return ParkShopDialogue.ComfortPrompt(rounds,ComfortGoal);
-        if(role==Role.Mei)prompt+="现在心情平静，可以和朋友聊天。";
-        if(AtStone && (role==Role.Le || role==Role.Mei))
-            prompt+="现在和孩子站在大石头旁边。只喊名字时简短回应，等孩子邀请。若请你帮忙搬、抬、推石头，立即调用 park_turn，intent=Lift。"+
-                "成功后只用一句话答应，不能替另一位伙伴答应。";
-        if(role==Role.Le)
-        {
-            prompt+=equipped?"现在有寻宝图。明确请你打开地图、确认当前位置时先调用 Map，再用一句话提醒孩子选一次。平时可以闲聊，不要主动打开。":
-                "暂时没有寻宝图，先到凉亭购买装备才能定位。";
-            if(broken)prompt+="现在探测仪坏了，孩子明确请你修理时必须先调用 Repair。";
-        }
-        if(role==Role.Explorer || role==Role.Trader)
-        {
-            prompt+=$"当前余额{coins}枚寻宝币。"+(equipped?"已经买过装备，不要重复出售。":
-                $"购买一套还差{Mathf.Max(0,price-coins)}枚寻宝币。");
-            prompt+="不要主动报余额和差额。工具返回的数据更新时以新数据为准。";
-        }
-        return prompt;
-    }
 
     string Opening(Role role)
     {
@@ -112,10 +97,11 @@ public sealed partial class ParkQuest
             Note("角色语音已关闭");
             return;
         }
-        if(string.IsNullOrEmpty(DoubaoRealtime.Key))
+        provider=new DoubaoSpeech();
+        if(!provider.Configured)
         {
             armed=false;
-            Note("未配置豆包语音密钥，可用本地对话");
+            Note("请配置方舟和语音密钥，可用本地对话");
         }
         else Note("豆包正在聆听，按 V 关闭语音");
     }
@@ -154,42 +140,45 @@ public sealed partial class ParkQuest
             SelectSpeaker(nearby);
 
         if(call==null || afterReply!=AfterReply.None)return;
-        if(activeRole!=selectedRole)UpdateSpeaker("进出商人范围");
-        else if(promptedAtStone!=AtStone || promptedBroken!=broken)UpdateSpeaker("任务状态变化");
+        if(activeRole!=selectedRole || promptedAtStone!=AtStone || promptedBroken!=broken)
+        {
+            // 边走边说、刚进范围时，保留麦克风预录和正在转写的原话。
+            // 若已按旧角色发给方舟，取消旧请求，禁止迟到的回复影响新角色。
+            if(!call.CanRetarget){StopVoice();return;}
+            activeRole=selectedRole;
+            confirmingPurchase=false;
+            promptedAtStone=AtStone;
+            promptedBroken=broken;
+            call.History.Clear();
+            call.Log.Write("Unity 更新范围",VoiceContext());
+        }
     }
 
-    void UpdateSpeaker(string reason)
-    {
-        var previous=activeRole;
-        activeRole=selectedRole;
-        promptedAtStone=AtStone;
-        promptedBroken=broken;
-        confirmingPurchase=false;
-        call.Log.Write("Unity 指定角色",$"{reason}  {previous} → {activeRole}  {VoiceContext()}");
-        call.ChangeRole(activeRole,VoicePrompt(activeRole),SpeakerVoice(activeRole));
-    }
-
-    void OnUserSpeech(string text)
+    JObject RequestReply(string text)
     {
         ClearThought();
-        if(InComfort || afterReply!=AfterReply.None)return;
-        var target=ParkShopDialogue.AddressedRole(text);
-        if(target==Role.None || target==activeRole)return;
-        if(target!=Role.Le && target!=Role.Mei && target!=NearbyRole)
-        {
-            call.Log.Write("Unity 保留角色",$"{target} 不在交互范围  {VoiceContext()}");
-            return;
-        }
-        mode=Mode.Walk;
-        SelectSpeaker(target);
-        call.Log.Write("Unity 指定角色",$"玩家点名  {activeRole} → {target}  {VoiceContext()}");
-        var firstTurn=call.CurrentUtterance();
-        StopVoice();
-        OpenVoice(firstTurn);
+        var state=new {
+            current=activeRole.ToString(),nearby=NearbyRole.ToString(),
+            coins,price,missing=equipped?0:Mathf.Max(0,price-coins),equipped,
+            pendingPurchase=confirmingPurchase,lastCatch,broken,atStone=AtStone,askedLe,askedMei,
+            crying=Crying,comfortCount=rounds,comfortGoal=ComfortGoal
+        };
+        call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
+        return ParkShopDialogue.Request(dialogueModel,state,call.History,text);
     }
 
-    void OpenVoice(string[] firstTurn)
+    sealed class InvalidNpcReply : Exception {}
+
+    string ChooseVoice(ParkReply reply)
     {
+        if(!Allowed(reply))throw new InvalidNpcReply();
+        return SpeakerVoice(reply.speaker);
+    }
+
+    void OpenVoice()
+    {
+        provider??=new DoubaoSpeech();
+        if(!provider.Configured)throw new InvalidOperationException("请配置方舟和语音密钥");
         activeRole=CurrentRole;
         if(mode==Mode.Talk)
         {
@@ -199,10 +188,9 @@ public sealed partial class ParkQuest
         promptedAtStone=AtStone;
         promptedBroken=broken;
         if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
-        call=new DoubaoRealtime(streamOutput,DoubaoRealtime.Key,VoicePrompt(activeRole),SpeakerVoice(activeRole),
-            activeRole,VoiceAction,mode==Mode.Walk?null:Opening(activeRole),Crying,OnUserSpeech,firstTurn);
-        call.Log.Context=VoiceContext;
+        call=new ParkVoiceSession(provider,streamOutput);
         call.Log.Write("Unity 当前范围",VoiceContext());
+        if(mode==Mode.Talk)call.Speak(Opening(activeRole),SpeakerVoice(activeRole));
     }
 
     void PumpVoice()
@@ -227,24 +215,253 @@ public sealed partial class ParkQuest
             if(mode==Mode.Walk)
             {
                 SyncWalkRole();
-                if(!listening && voice.isPlaying && thought==null)
+                if(!listening && voice.isPlaying)
                 {
                     if(call!=null)StopVoice();
                     return;
                 }
             }
             else if(call!=null && activeRole!=CurrentRole)StopVoice();
-            if(call==null)OpenVoice(null);
-            call.AllowInterruption=allowMerchantInterruption && afterReply==AfterReply.None;
-            call.Tick(SpeakerVoice(activeRole));
-            if(TryFinishVoiceAction())return;
-            if(call.Failure==null)return;
-            if(call.SessionExpired){StopVoice();return;}
-            Note(call.Failure+"，可用本地对话");
+            if(call==null)OpenVoice();
+            if(afterReply!=AfterReply.None)
+            {
+                if(!call.Speaking)FinishAction();
+                return;
+            }
+            call.Tick(voiceThreshold,voiceSilence,allowMerchantInterruption,RequestReply,ChooseVoice,ApplyReply);
         }
-        catch(Exception e){Note("语音启动失败，可用本地对话");Debug.LogWarning("豆包语音 "+e.GetType().Name);}
-        armed=false;
-        StopVoice();
-        if(Crying)Note("请检查网络和豆包密钥，按 V 继续安慰小美");
+        catch(Exception e) when(call!=null && (e is InvalidNpcReply || (call.Stage=="方舟" && e is Newtonsoft.Json.JsonException)))
+        {
+            confirmingPurchase=false;
+            call.DiscardReply();
+            call.Log.Write("Unity 忽略本轮",e.GetType().Name);
+            Note("刚才没听明白，请再说一次");
+        }
+        catch(Exception e)
+        {
+            // 不重试有计费的请求。网络故障保留键盘交互，可按 V 再启用。
+            string stage=call?.Stage??"启动";
+            string detail=e is System.IO.InvalidDataException || (call==null && e is InvalidOperationException)?e.Message:e.GetType().Name;
+            Debug.LogWarning($"[豆包] {stage} {detail}");
+            armed=false;
+            StopVoice();
+            Note(Crying?"请检查网络和豆包密钥，按 V 继续安慰小美":"语音暂不可用，按 V 重试或使用本地对话");
+        }
+    }
+}
+
+// 一个对象拥有本次交谈的麦克风、取消令牌和待处理的三个异步请求。
+// Tick 只在 Unity 主线程运行。切换场景或退出对话后，旧请求没有回写入口。
+internal sealed class ParkVoiceSession : IDisposable
+{
+    internal readonly ParkVoiceLog Log=new();
+    internal readonly JArray History=new();
+    readonly IParkSpeech api;
+    readonly AudioSource output;
+    readonly CancellationTokenSource cancel=new();
+    const int Rate=DoubaoSpeech.Rate, Block=Rate/50;
+    readonly float[] samples=new float[Block];
+    readonly Queue<byte[]> preRoll=new();
+    readonly byte[] packet=new byte[Block*2*10];
+    BlockingCollection<byte[]> frames;
+    AudioClip mic;
+    int offset,hot,quiet,count,used;
+    float playingUntil;
+    Task<JObject> asr,chat;
+    Task<float[]> tts;
+    string heard,line;
+    ParkReply pending;
+    internal string Caption {get;private set;}="";
+    internal bool ConversationVisible {get;private set;}
+    internal bool CanRetarget=>!ConversationVisible && chat==null && tts==null;
+    internal bool Connected=>mic!=null;
+    internal bool Speaking=>output.isPlaying || Time.realtimeSinceStartup<playingUntil;
+    internal string Status=>Speaking?"对方正在说话    V 关闭语音":tts!=null?"正在准备语音…":
+        chat!=null?"正在想一想…":asr!=null?"正在听你说话…":"直接说话    V 关闭语音";
+    internal string Stage=>asr!=null?"ASR":chat!=null?"方舟":tts!=null?"TTS":"麦克风";
+
+    internal ParkVoiceSession(IParkSpeech service,AudioSource source,bool useMic=true)
+    {
+        api=service;
+        output=source;
+        if(!useMic)return;
+        if(Microphone.devices.Length==0)throw new InvalidOperationException("没有找到麦克风");
+        mic=Microphone.Start(null,true,2,Rate);
+        if(!mic)throw new InvalidOperationException("无法启动麦克风");
+    }
+
+    internal void Speak(string text,string speaker)
+    {
+        line=text;
+        if(pending==null)Caption=line;
+        Log.Write("→ TTS",speaker+"  "+text);
+        tts=Task.Run(()=>api.Synthesize(text,speaker,cancel.Token));
+    }
+
+    // 20ms 检查一次音量，连续三帧过线才上送，保留开口前约 240ms，避免截掉名字的第一个字。
+    void Capture(float threshold,float silence,bool interrupt)
+    {
+        if(!mic)return;
+        int end=Microphone.GetPosition(null);
+        if(end<0)return;
+        if(chat!=null || tts!=null || (Speaking && !interrupt) ||
+            (frames!=null && frames.IsAddingCompleted))
+        {
+            offset=end;
+            preRoll.Clear();
+            hot=0;
+            return;
+        }
+        while((end-offset+mic.samples)%mic.samples>=Block)
+        {
+            mic.GetData(samples,offset);
+            offset=(offset+Block)%mic.samples;
+            float energy=0;
+            var pcm=new byte[Block*2];
+            for(int i=0;i<Block;i++)
+            {
+                float f=samples[i];
+                energy+=f*f;
+                short v=(short)(Mathf.Clamp(f,-1,1)*32767);
+                pcm[i*2]=(byte)v;
+                pcm[i*2+1]=(byte)(v>>8);
+            }
+            bool loud=energy>=threshold*threshold*Block;
+            if(frames==null)
+            {
+                preRoll.Enqueue(pcm);
+                if(preRoll.Count>15)preRoll.Dequeue();
+                hot=loud?hot+1:0;
+                if(hot<3)continue;
+                if(Speaking)ReleaseAudio();
+                StartInput();
+                while(preRoll.Count>0)Append(preRoll.Dequeue());
+                continue;
+            }
+            Append(pcm);
+            quiet=loud?0:quiet+1;
+            if(quiet>=Mathf.Max(.25f,silence)*50 || count>=900)
+            {
+                EndInput();
+                break;
+            }
+        }
+    }
+
+    internal void StartInput()
+    {
+        Log.Begin();
+        Log.Write("→ ASR","16 kHz 单声道");
+        hot=quiet=count=used=0;
+        var input=frames=new BlockingCollection<byte[]>();
+        asr=Task.Run(()=>api.Recognize(input,cancel.Token));
+    }
+
+    internal void Append(byte[] chunk)
+    {
+        Buffer.BlockCopy(chunk,0,packet,used,chunk.Length);
+        used+=chunk.Length;
+        count++;
+        if(used==packet.Length)
+        {
+            frames.Add((byte[])packet.Clone());
+            used=0;
+        }
+    }
+
+    internal void EndInput()
+    {
+        if(used>0)frames.Add(new ArraySegment<byte>(packet,0,used).ToArray());
+        frames.CompleteAdding();
+    }
+
+    internal void DiscardReply()
+    {
+        pending=null;
+        heard=null;
+        chat=null;
+        tts=null;
+        ReleaseAudio();
+        if(mic)offset=Mathf.Max(0,Microphone.GetPosition(null));
+    }
+
+    internal void Tick(float threshold,float silence,bool interrupt,Func<string,JObject> request,
+        Func<ParkReply,string> chooseVoice,Action<ParkReply> apply)
+    {
+        if(asr!=null && asr.IsCompleted)
+        {
+            var result=asr.GetAwaiter().GetResult();
+            // 判断孩子已经说完，返回最终转写。空转写不会调用文本模型。
+            heard=(string)result["result"]?["text"];
+            Log.LogRawJson("← ASR",result);
+            Log.Write("← ASR",heard);
+            frames.Dispose();
+            frames=null;
+            asr=null;
+            if(!string.IsNullOrWhiteSpace(heard))
+            {
+                var body=request(heard);
+                Log.LogRawJson("→ 方舟",body);
+                chat=Task.Run(()=>api.Chat(body,cancel.Token));
+            }
+        }
+        if(chat!=null && chat.IsCompleted)
+        {
+            var result=chat.GetAwaiter().GetResult();
+            Log.LogRawJson("← 方舟",result);
+            pending=DoubaoSpeech.ReadReply(result);
+            Log.Decision((string)result["choices"][0]["message"]["content"]);
+            string voice=chooseVoice(pending);
+            chat=null;
+            Speak(pending.reply,voice);
+        }
+        if(tts!=null && tts.IsCompleted)
+        {
+            var data=tts.GetAwaiter().GetResult();
+            ReleaseAudio();
+            output.clip=AudioClip.Create("NPC",data.Length,1,Rate,false);
+            if(!output.clip.SetData(data,0))throw new InvalidOperationException("无法播放语音");
+            if(pending!=null)apply(pending);
+            Caption=line;
+            ConversationVisible=true;
+            History.Add(new JObject {["speech"]=heard,["speaker"]=pending?.speaker.ToString()??"current",["reply"]=line});
+            if(History.Count>6)History.RemoveAt(0);
+            pending=null;
+            heard=null;
+            tts=null;
+            if(mic)offset=Mathf.Max(0,Microphone.GetPosition(null));
+            output.Play();
+            AudioSettings.GetDSPBufferSize(out int size,out int buffers);
+            playingUntil=Time.realtimeSinceStartup+output.clip.length+(float)size*buffers/Mathf.Max(1,AudioSettings.outputSampleRate)+.08f;
+            Log.Write("← TTS",$"播放 {output.clip.length:F2} 秒");
+            return;
+        }
+        Capture(Mathf.Max(.0001f,threshold),silence,interrupt);
+    }
+
+    void ReleaseAudio()
+    {
+        playingUntil=0;
+        output.Stop();
+        if(!output.clip)return;
+        var clip=output.clip;
+        output.clip=null;
+        UnityEngine.Object.Destroy(clip);
+    }
+
+    public void Dispose()
+    {
+        cancel.Cancel();
+        if(mic)
+        {
+            Microphone.End(null);
+            UnityEngine.Object.Destroy(mic);
+            mic=null;
+        }
+        ReleaseAudio();
+        // 网络层仍可能读取 token；等请求退出再回收资源。
+        var job=(Task)asr??(Task)chat??tts;
+        if(job==null)cancel.Dispose();
+        else job.ContinueWith(t=>{_ = t.Exception;frames?.Dispose();cancel.Dispose();},TaskScheduler.Default);
     }
 }

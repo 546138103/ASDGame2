@@ -2,8 +2,10 @@
 using UnityEngine;
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Collections.Concurrent;
 using Newtonsoft.Json.Linq;
-using Intent=ParkShopDialogue.Intent;
 using Role=ParkShopDialogue.Role;
 public sealed partial class ParkQuest
 {
@@ -104,135 +106,176 @@ public sealed partial class ParkQuest
         Check(mode==Mode.Reveal,"collaboration");
         Debug.Log("[Park] PASS purchase, repeat, map, comfort, fault, repair, treasure");
     }
+
+    static JObject SampleReply(Role speaker,params string[] flags)
+    {
+        var obj=new JObject {["speaker"]=speaker.ToString(),["reply"]="好呀"};
+        foreach(string key in ParkReply.Schema()["required"].Values<string>().Skip(2))obj[key]=false;
+        foreach(var flag in flags)obj[flag]=true;
+        return obj;
+    }
+
+    static ParkReply Example(Role speaker,params string[] flags)=>ParkReply.Parse(SampleReply(speaker,flags).ToString());
+
     void VerifyComfortTurns()
     {
         activeRole=Role.Mei;
-        var turns=new NpcTurns(Role.Mei,VoiceAction,true);
-        turns.Begin("a","别难过，我会陪着你");turns.FinishDirectReply();
+        ApplyReply(Example(Role.Mei,"endConversation"));
         WalkAway();
-        if(!Crying)throw new InvalidOperationException("comfort skipped");
-        if(rounds!=0)throw new InvalidOperationException("local comfort verdict");
-        for(int i=0;i<=ComfortGoal;i++)
+        if(!Crying || rounds!=0 || Allowed(Example(Role.Le)))throw new InvalidOperationException("comfort lock");
+        for(int i=1;i<=ComfortGoal;i++)
         {
-            turns.Begin("u"+i,"合成测试输入");
-            var batch=new JArray(new JObject{["call_id"]="id"+i,["name"]="judge_comfort",
-                ["arguments"]=new JObject{["comforting"]=i>0}.ToString()});
-            turns.Answer(batch);turns.Answer(batch);
-            if(rounds!=i || (i<ComfortGoal && (!Crying || afterReply!=AfterReply.None)))
-                throw new InvalidOperationException("comfort verdict or duplicate");
+            ApplyReply(Example(Role.Mei,"isComfort"));
+            if(rounds!=i || (i<ComfortGoal)!=(afterReply==AfterReply.None))throw new InvalidOperationException("comfort count");
         }
-        if(afterReply!=AfterReply.Walk)throw new InvalidOperationException("comfort completion");
-        if(!CanWalkAway)throw new InvalidOperationException("movement still locked");
         FinishAction();
-        Display();
-        if(mode!=Mode.Walk || InComfort || listening || UI["talk"].rect.gameObject.activeSelf)
-            throw new InvalidOperationException("comfort dialogue still open");
+        if(InComfort || mode!=Mode.Walk)throw new InvalidOperationException("comfort exit");
     }
-    static void VerifyDialogueTools()
+
+    // 不开麦、不访问云端。模拟三个接口，仍走实际分包、解析、音色选择、播放和动作检查。
+    sealed class FakeSpeech : IParkSpeech
     {
-        const string original="小乐，你帮我看看地图吧。";
-        int actions=0,exits=0;
-        object Act(Intent i)
+        public int sent,spoken;
+        public string voice;
+        public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token)
         {
-            if(i==Intent.Map)actions++;
-            if(i==Intent.Leave)exits++;
-            return new {ok=true};
+            var input=frames.GetConsumingEnumerable(token).Single();
+            var packet=DoubaoSpeech.Frame(-2,input);
+            if(packet[1]!=0x23 || packet[4]!=255 || packet[7]!=254)throw new Exception("ASR framing");
+            var response=DoubaoSpeech.Frame(1,System.Text.Encoding.UTF8.GetBytes("{\"result\":{\"text\":\"小乐，我们来一起玩吧\"}}"));
+            response[1]=0x93;
+            var json=DoubaoSpeech.Decode(response,out bool final);
+            if(!final)throw new Exception("ASR final");
+            return Task.FromResult(json);
         }
-        var le=new NpcTurns(Role.Le,Act);
-        foreach(var text in new[]{"我觉得小美好可爱","你认识小乐吗","小乐在哪里","我不想和小美聊天","你好","我要玩蟋蟀游戏"})
-            if(ParkShopDialogue.AddressedRole(text)!=Role.None)throw new InvalidOperationException("unexpected switch "+text);
-        foreach(var text in new[]{original,"我想和小乐说话","换成小乐","小美，我想跟小乐聊聊","你好，小乐","小乐","小乐帮我修一下"})
-            if(ParkShopDialogue.AddressedRole(text)!=Role.Le)throw new InvalidOperationException("missing switch "+text);
-        JArray Tool(string id,string name,string args="{}")=>new JArray(new JObject{
-            ["call_id"]=id,["name"]=name,["arguments"]=args});
-        le.Begin("1","你好");le.FinishDirectReply();
-        if(actions+exits!=0)throw new InvalidOperationException("chat triggered action");
-        le.Begin("2",original);
-        var map=Tool("map","park_turn","{\"intent\":\"Map\"}");
-        le.Answer(map);le.Answer(map);le.FinishDirectReply();
-        le.Begin("3","再见");le.FinishDirectReply();
-        if(actions!=1 || exits!=0)throw new InvalidOperationException("entry, action or local exit");
-        le.Begin("4","我们下次再聊吧");
-        var end=Tool("close","end_dialogue");
-        le.Answer(end);le.Answer(end);
-        if(exits!=1)throw new InvalidOperationException("exit tool");
+
+        public Task<JObject> Chat(JObject body,CancellationToken token)
+        {
+            sent++;
+            var user=JObject.Parse((string)body["messages"][1]["content"]);
+            if((string)user["state"]["current"]!="Mei" || (string)user["speech"]!="小乐，我们来一起玩吧" ||
+                body["tools"]!=null || (bool)body["response_format"]["json_schema"]["strict"]!=true)
+                throw new Exception("request");
+            return Task.FromResult(JObject.FromObject(new {choices=new[]{new {
+                finish_reason="stop",message=new {content=SampleReply(Role.Le).ToString()}
+            }}}));
+        }
+
+        public Task<float[]> Synthesize(string line,string speaker,CancellationToken token)
+        {
+            spoken++;
+            voice=speaker;
+            if(line!="好呀")throw new Exception("TTS caption");
+            var row=new JObject {["code"]=0,["data"]=Convert.ToBase64String(new byte[1600])}.ToString(Newtonsoft.Json.Formatting.None);
+            return Task.FromResult(DoubaoSpeech.ReadPcm(row+"\n"+row+"\n{\"code\":20000000}"));
+        }
+    }
+
+    void VerifySpeechPipeline()
+    {
+        var fake=new FakeSpeech();
+        if(!streamOutput)streamOutput=gameObject.AddComponent<AudioSource>();
+        activeRole=Role.Mei;
+        call=new ParkVoiceSession(fake,streamOutput,false);
+        try
+        {
+            call.StartInput();
+            call.Append(new byte[640]);
+            call.EndInput();
+            // FakeSpeech 的任务都在线程池执行，不依赖 Unity 主线程。
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            while(!call.ConversationVisible && clock.ElapsedMilliseconds<1500)
+            {
+                call.Tick(.01f,.8f,false,RequestReply,ChooseVoice,ApplyReply);
+                Thread.Sleep(1);
+            }
+            if(activeRole!=Role.Le || fake.sent!=1 || fake.spoken!=1 || fake.voice!=leVoice ||
+               call.Caption!="好呀" || streamOutput.clip?.samples!=1600 || afterReply!=AfterReply.None)
+                throw new Exception("one turn, one speaker");
+        }
+        finally{StopVoice();}
+        InitializeSpeaker();
     }
 
     public void VerifyNpcRoute()
     {
-        VerifyDialogueTools();
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
-        void Turn(Role role,Intent intent)
+        void Turn(Role role,params string[] flags)
         {
             if(mode==Mode.Walk)SyncWalkRole();
-            Check(CurrentRole==role && ParkShopDialogue.Actions(role).Contains(intent),role+" "+intent);
-            activeRole=role;
-            VoiceAction(intent);
+            activeRole=CurrentRole;
+            var r=Example(role,flags);
+            Check(ChooseVoice(r)==SpeakerVoice(role),"speaker");
+            ApplyReply(r);
         }
+        void Reject(Action<JObject> edit)
+        {
+            var obj=SampleReply(Role.Mei);
+            edit(obj);
+            try{ParkReply.Parse(obj.ToString());}
+            catch(Newtonsoft.Json.JsonException){return;}
+            throw new InvalidOperationException("invalid reply accepted");
+        }
+        Reject(o=>o.Remove("isComfort"));
+        Reject(o=>o["confirmPurchase"]="true");
+        Reject(o=>o["speaker"]="Unknown");
+        Reject(o=>o["invented"]=true);
+        Check(ParkReply.Schema()["required"].Count()==11,"uniform schema");
         armed=introShowing=useCamera=readAloud=false;
         StopVoice();Walk();player.position=World(start);
         InitializeSpeaker();SyncWalkRole();
         Check(CurrentRole==Role.Mei,"default companion");
+        VerifySpeechPipeline();
         player.position=World(ShopPoint);SyncWalkRole();
         Check(CurrentRole==Role.Explorer,"approach from spawn");
-        SelectSpeaker(Role.Le);SyncWalkRole();
+        Turn(Role.Le);SyncWalkRole();
         Check(CurrentRole==Role.Le,"explicit override holds");
         player.position=World(TraderPoint);SyncWalkRole();
         Check(CurrentRole==Role.Trader,"merchant entry");
         player.position=World(treasure);SyncWalkRole();
         Check(CurrentRole==Role.Le,"return to companion");
         player.position=World(ShopPoint);
-        Turn(Role.Explorer,Intent.Price);
+        Turn(Role.Explorer);
         Check(!offer && met,"price alone");
-        var explorer=new NpcTurns(Role.Explorer,VoiceAction);
-        explorer.Begin("1","我没有足够的寻宝币，怎么才能赚到呢？");
-        explorer.FinishDirectReply();
-        Check(offer && !equipped,"earn clue");
-        player.position=World(TraderPoint);SyncWalkRole();
-        activeRole=Role.Trader;
-        int starts=0;
-        var traderTurns=new NpcTurns(Role.Trader,intent=>{
-            if(intent==Intent.Hunt)starts++;
-            return VoiceAction(intent);
-        });
-        JArray StartCall(string id)=>new JArray(new JObject{
-            ["call_id"]=id,["name"]="start_cricket_hunt",["arguments"]="{}"});
-        traderTurns.Begin("2","怎么开始抓蟋蟀？");traderTurns.Answer(StartCall("rules"));
-        traderTurns.Begin("3","我不想玩");traderTurns.Answer(StartCall("no"));
-        Check(starts==0 && afterReply==AfterReply.None,"rules and refusal");
-        traderTurns.TraderContext(Opening(Role.Trader));
-        traderTurns.Begin("4","好呀！");
-        Check(starts==1 && afterReply==AfterReply.Hunt,"accept invitation");
-        traderTurns.Answer(StartCall("yes"));traderTurns.Answer(StartCall("yes"));
-        traderTurns.FinishDirectReply();
-        Check(starts==1,"duplicate hunt");
+        Turn(Role.Explorer,"wantBuyEquipment");
+        Check(!confirmingPurchase && !equipped && !Allowed(Example(Role.Explorer,"confirmPurchase")),"insufficient funds");
+        Turn(Role.Explorer,"expressMoneyShortage");
+        Check(offer && !equipped && !Allowed(Example(Role.Trader,"wantCatchCricket")),"clue/range");
+        player.position=World(TraderPoint);
+        Turn(Role.Trader);
+        Check(!Allowed(Example(Role.Trader,"wantCatchCricket","endConversation")),"conflict");
+        Check(!Allowed(Example(Role.Le,"wantCatchCricket")),"wrong role");
+        Check(!Allowed(Example(Role.Le,"wantOpenMap")),"no equipment");
+        Turn(Role.Trader,"wantCatchCricket");
+        Check(afterReply==AfterReply.Hunt && !Allowed(Example(Role.Trader,"wantCatchCricket")),"no repeat");
         FinishAction();
         Check(mode==Mode.Hunt,"hunt");
         score=price+1;LeaveTask();
         Check(coins==price+1 && lastCatch==coins,"reward");
-        activeRole=Role.Trader;
-        var replay=new NpcTurns(Role.Trader,VoiceAction);
-        replay.Begin("5","咱们再去草地上找一回吧！");
-        replay.Answer(StartCall("again"));
-        Check(afterReply==AfterReply.Hunt,"dedicated tool");
+        Turn(Role.Trader,"wantCatchCricket");
         FinishAction();Check(mode==Mode.Hunt && score==0,"replay");
         LeaveTask();Check(coins==price+1,"replay reward");
-        Turn(Role.Trader,Intent.Leave);FinishAction();
+        Turn(Role.Trader,"endConversation");FinishAction();
         player.position=World(ShopPoint);
-        Turn(Role.Explorer,Intent.Confirm);Check(!equipped,"premature confirmation");
-        Turn(Role.Explorer,Intent.Buy);Turn(Role.Explorer,Intent.Cancel);
-        Turn(Role.Explorer,Intent.Confirm);Check(!equipped,"cancel");
-        Turn(Role.Explorer,Intent.Buy);Turn(Role.Explorer,Intent.Confirm);FinishAction();
+        Turn(Role.Explorer);
+        Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"premature confirmation");
+        Turn(Role.Explorer,"wantBuyEquipment");Turn(Role.Explorer);
+        Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"cancel");
+        Turn(Role.Explorer,"wantBuyEquipment");
+        Check(!equipped && confirmingPurchase && coins==price+1,"purchase pending");
+        Turn(Role.Explorer,"confirmPurchase");
+        Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"duplicate payment");
+        FinishAction();
         Check(equipped && coins==1,"purchase");
-        Friend(true);Turn(Role.Le,Intent.Map);FinishAction();
+        Friend(true);Turn(Role.Le,"wantOpenMap");FinishAction();
         Check(mode==Mode.Map,"map");Walk();
         Comfort();VerifyComfortTurns();
-        broken=true;Friend(true);Turn(Role.Le,Intent.Repair);FinishAction();
+        broken=true;Friend(true);Turn(Role.Le,"wantRepair");FinishAction();
         Check(mode==Mode.Fix,"repair");Walk();
         broken=false;lit=heavy=repaired=true;
         player.position=World(treasure+Vector2.up*hitRadius*.9f);
-        Friend(true);Turn(Role.Le,Intent.Lift);FinishAction();
-        Friend(false);Turn(Role.Mei,Intent.Lift);
+        Friend(true);Turn(Role.Le,"wantMoveStone");FinishAction();
+        Friend(false);Turn(Role.Mei,"wantMoveStone");
         Check(askedLe && askedMei && NeedsTeam,"team");
         StopVoice();
     }
