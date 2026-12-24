@@ -14,15 +14,15 @@ public sealed partial class ParkQuest
     public bool voiceOnStart=true;
     [InspectorName("允许插话"),Tooltip("外放时建议关闭，戴耳机时可开启。")]
     public bool allowMerchantInterruption;
-    [InspectorName("探险家哥哥 · 音色")]
-    public string explorerVoice="zh_male_taocheng_uranus_bigtts";
-    [InspectorName("蟋蟀商人 · 音色")]
-    public string traderVoice="zh_male_m191_uranus_bigtts";
-    const string leVoice="multi_male_lanyinmianbao_v3_uranus_bigtts";
-    const string ThoughtVoice="multi_male_tiancaitongsheng_v3_uranus_bigtts";
+
+    // 豆包 TTS 2.0 音色只在这里设置，场景中的旧值不会覆盖它们。
+    const string explorerVoice="zh_male_taocheng_uranus_bigtts"; // 探险家哥哥 · 小天
+    const string traderVoice="zh_male_m191_uranus_bigtts"; // 蟋蟀商人 · 云舟
+    const string leVoice="zh_male_lanyinmianbao_uranus_bigtts"; // 小乐 · 懒音绵宝
+    const string meiVoice="ICL_uranus_zh_female_yuanqitianmei_tob"; // 小美 · 元气甜妹
+    const string ThoughtVoice="zh_male_tiancaitongsheng_uranus_bigtts"; // 心声 · 天才童声
+
     ParkVoiceCache fixedAudio;
-    [InspectorName("小美 · 音色")]
-    public string meiVoice="zh_female_tuanzi_uranus_bigtts";
     [Min(1)] public float introSeconds=6;
     [InspectorName("方舟文本模型")] public string dialogueModel="doubao-seed-2-1-lite-260915";
     [InspectorName("开始说话音量 (RMS)"),Tooltip("最低音量门槛，环境底噪偏高时自动上调。"),Range(.001f,.08f)] public float voiceThreshold=.012f;
