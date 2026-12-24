@@ -143,13 +143,15 @@ public sealed partial class ParkQuest
         public int sent,spoken;
         public string voice,spokenText;
         public bool holdSpeech;
+        public string transcript="小乐，我们来一起玩吧";
+        public JObject lastRequest;
         public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
         {
             var input=frames.GetConsumingEnumerable(token).Single();
             var packet=DoubaoSpeech.Frame(-2,input);
             tailSent();
             if(packet[1]!=0x23 || packet[4]!=255 || packet[7]!=254)throw new Exception("ASR framing");
-            var response=DoubaoSpeech.Frame(1,System.Text.Encoding.UTF8.GetBytes("{\"result\":{\"text\":\"小乐，我们来一起玩吧\"}}"));
+            var response=DoubaoSpeech.Frame(1,System.Text.Encoding.UTF8.GetBytes(JObject.FromObject(new {result=new {text=transcript}}).ToString()));
             response[1]=0x93;
             var json=DoubaoSpeech.Decode(response,out bool final);
             if(!final)throw new Exception("ASR final");
@@ -159,8 +161,9 @@ public sealed partial class ParkQuest
         public Task<JObject> Chat(JObject body,CancellationToken token)
         {
             sent++;
+            lastRequest=body;
             var user=JObject.Parse((string)body["messages"][1]["content"]);
-            if((flags.Length==0 && (string)user["state"]["current"]!="Mei") || (string)user["speech"]!="小乐，我们来一起玩吧" ||
+            if((flags.Length==0 && (string)user["state"]["current"]!="Mei") || (string)user["speech"]!=transcript ||
                 body["tools"]!=null || (bool)body["response_format"]["json_schema"]["strict"]!=true)
                 throw new Exception("request");
             return Task.FromResult(JObject.FromObject(new {choices=new[]{new {
@@ -184,6 +187,55 @@ public sealed partial class ParkQuest
             var row=new JObject {["code"]=0,["data"]=Convert.ToBase64String(new byte[1600])}.ToString(Newtonsoft.Json.Formatting.None);
             return Task.FromResult(DoubaoSpeech.ReadPcm(row+"\n"+row+"\n{\"code\":20000000}"));
         }
+    }
+
+    // 故意让假模型每轮都回错误角色和开地图动作，验证 Unity 始终只让小美说话。
+    void VerifyComfortConversation()
+    {
+        Comfort(true);
+        activeRole=CurrentRole;
+        var fake=new FakeSpeech {speaker=Role.Le};
+        call=new ParkVoiceSession(fake,streamOutput,false);
+        void Turn(string text,bool valid,int expected)
+        {
+            int before=rounds;
+            string last=call.Caption;
+            fake.transcript=text;
+            fake.flags=valid?new[]{"isComfort","wantOpenMap"}:new[]{"wantOpenMap","endConversation"};
+            call.StartInput();call.Append(new byte[640]);call.EndInput();
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            while(call.Caption==last && clock.ElapsedMilliseconds<1500)
+            {
+                call.Tick(.01f,.8f,false,RequestReply,ChooseVoice,ApplyReply);
+                EnterNarratedGame();
+                if(call==null)throw new Exception("task escaped comfort");
+                Thread.Sleep(1);
+            }
+            if(call.Caption==last || fake.voice!=meiVoice || activeRole!=Role.Mei || !InComfort ||
+               rounds!=expected || call.History.Count!=expected || call.Caption!=fake.spokenText)
+                throw new Exception("comfort voice, history or progress");
+            var request=fake.lastRequest;
+            var input=JObject.Parse((string)request["messages"][1]["content"]);
+            var fields=request["response_format"]["json_schema"]["schema"]["properties"];
+            if((int)input["state"]["comfortCount"]!=before || (string)input["lastQuestion"]!=last ||
+               input["history"].Count()!=before || fields["speaker"]["enum"].Count()!=1 ||
+               (string)fields["speaker"]["enum"][0]!="Mei" || fields.Count()!=11 ||
+               ((string)request["messages"][0]["content"]).Contains("捉蟋蟀"))
+                throw new Exception("comfort prompt isolation");
+            if(!input[valid?"onComfort":"stillWorried"].Values<string>().Contains(call.Caption) ||
+               (expected<ComfortGoal)!=call.Caption.EndsWith("？") ||
+               (expected<ComfortGoal)!=(afterReply==AfterReply.None))
+                throw new Exception("comfort stage mismatch");
+        }
+        Turn("小乐，我们来一起玩吧",false,0);
+        Turn("别急，我在呢",true,1);
+        Turn("我想吃冰淇淋",false,1);
+        Turn("我们慢慢找",true,2);
+        Turn("再见",false,2);
+        Turn("我会一直陪你",true,3);
+        FinishAction();
+        if(InComfort || mode!=Mode.Walk || call!=null || ParkReply.Schema()["properties"]["speaker"]["enum"].Count()!=4)
+            throw new Exception("ordinary dialogue not restored");
     }
 
     void VerifySpeechPipeline()
@@ -365,7 +417,7 @@ public sealed partial class ParkQuest
         Check(taskNarration!=null && mapFeedbackPending && review,"early choice preserves narration");
         StopNarration();PlayFrame();
         Check(!mapFeedbackPending,"map feedback resumes");Walk();
-        Comfort();VerifyComfortTurns();
+        VerifyComfortConversation();
         broken=true;Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix);
         Check(mode==Mode.Fix && RuleClip(),"repair fallback");Walk();
         Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix,true);Walk();

@@ -35,6 +35,14 @@ public sealed partial class ParkQuest
     void ApplyReply(ParkReply r)
     {
         if(!Allowed(r))throw new InvalidNpcReply();
+        if(InComfort)
+        {
+            // 角色由 Unity 锁定，偏题不扣分、不退出。只有语音就绪才结算这一轮。
+            if(r.isComfort)rounds++;
+            call?.Log.Write("Unity 陪伴进度",$"{rounds}/{ComfortGoal}");
+            if(rounds>=ComfortGoal)QueueAction(AfterReply.Walk);
+            return;
+        }
         if(activeRole!=r.speaker)
         {
             // 换角色的关键步骤。只有通过范围检查的说话人可以接管这一轮。
@@ -44,11 +52,6 @@ public sealed partial class ParkQuest
             call?.Log.Write("Unity 换人",VoiceContext());
         }
         confirmingPurchase=false;
-        if(Crying)
-        {
-            if(r.isComfort && ++rounds>=ComfortGoal)QueueAction(AfterReply.Walk);
-            return;
-        }
         if(r.endConversation){QueueAction(AfterReply.Walk);return;}
         if(activeRole==Role.Explorer && !equipped)
         {
