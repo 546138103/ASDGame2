@@ -87,13 +87,20 @@ public static class ParkShopDialogue
         "Mei是温柔爱哭的8岁女孩小美。两位伙伴是孩子同幼儿园的好朋友。仅当在石头旁且被邀请搬石头时，伙伴可置wantMoveStone=true，只代表自己答应。"+
         "state.crying为真时强制Mei，其他动作和告别均为false。理解、鼓励、安抚、陪伴或愿意一起解决困难时isComfort=true；指责、催促、讽刺、作弊或无关话语为false。根据安慰次数逐渐平静，达到目标简短道谢，不说分数。平时isComfort=false。";
 
+    // 游戏会与本轮回复同步开始，指引直接描述屏幕上的操作。
+    const string GameInstructions=
+        "以下规则优先于简短鼓励。仅询问玩法时讲解，不自动开始。"+
+        "wantCatchCricket=true时，游戏已经打开，在reply中直接讲解上面的捉蟋蟀规则，提醒握住蟋蟀、移到右下角口袋、松开手。"+
+        "wantOpenMap=true时，地图已经打开，告诉孩子红色区域是寻宝范围，看周围景物，指一指自己现在的位置，握拳或点击一次。不能说出孩子位置。"+
+        "wantRepair=true时，提醒选大小和形状相同的螺丝放进孔里。讲解不要寒暄或再次询问。";
+
     public static JObject Request(string model,object state,JArray history,string speech)
     {
         // 这是一个匿名类型，C#对象。序列化后作为方舟 Chat Completions 请求体。
         return JObject.FromObject(new {
             model,thinking=new {type="disabled"},max_tokens=420,
             messages=new[] {
-                new {role="system",content=Rules},
+                new {role="system",content=Rules+GameInstructions},
                 new {role="user",content=JsonConvert.SerializeObject(new {state,history,speech})}
             },
             response_format=new {type="json_schema",json_schema=new {name="npc_reply",strict=true,schema=ParkReply.Schema()}}

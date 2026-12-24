@@ -20,7 +20,7 @@ public sealed partial class ParkQuest
     bool Allowed(ParkReply r)
     {
         if(activeRole==Role.None || activeRole!=CurrentRole || afterReply!=AfterReply.None || r.Conflicting)return false;
-        if(InComfort)return Crying && r.speaker==Role.Mei;
+        if(InComfort)return Crying && r.speaker==Role.Mei && !r.wantOpenMap && !r.wantCatchCricket && !r.wantRepair;
         if(r.speaker is Role.Explorer or Role.Trader && r.speaker!=NearbyRole)return false;
         if(r.confirmPurchase)return r.speaker==Role.Explorer && activeRole==Role.Explorer &&
             confirmingPurchase && !equipped && coins>=price && !r.expressMoneyShortage;
@@ -82,16 +82,16 @@ public sealed partial class ParkQuest
         coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
     }
 
-    void FinishAction()
+    void FinishAction(bool narrated=false)
     {
         var action=afterReply;
         call?.Log.Write("Unity 执行动作",$"{activeRole}  {action}");
         Walk();
         switch(action)
         {
-            case AfterReply.Hunt:Begin(Mode.Hunt);break;
-            case AfterReply.Map:nextMap=sinceGear+mapEvery;Begin(Mode.Map);break;
-            case AfterReply.Repair:Begin(Mode.Fix);break;
+            case AfterReply.Hunt:Begin(Mode.Hunt,narrated);break;
+            case AfterReply.Map:nextMap=sinceGear+mapEvery;Begin(Mode.Map,narrated);break;
+            case AfterReply.Repair:Begin(Mode.Fix,narrated);break;
             case AfterReply.Lift:
                 if(askedLe && askedMei && NeedsTeam)StartCoroutine(Reveal());
                 break;

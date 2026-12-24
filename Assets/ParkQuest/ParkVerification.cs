@@ -28,15 +28,12 @@ public sealed partial class ParkQuest
         MoveInDirection(Vector2.down,.16f);
         Check(Vector2.Distance(Pos,exit)<.001f && thought==null && mode==Mode.Walk,"no instant boundary thought");
         double t=Time.unscaledTimeAsDouble;
-        bool Push(double seconds)=>entrance.Approach(exit,Vector2.down,t+seconds);
-        Check(!Push(2.9),"early reminder");
-        entrance.Approach(exit,Vector2.zero,t+3);
-        Check(!Push(4) && !Push(7) && Push(7.01) && !Push(11),"hold for over three seconds once");
-        entrance.Approach(exit,Vector2.right,t+12);
-        Check(!Push(13) && !Push(15),"parallel movement resets reminder");
+        bool Near(float gap,double seconds)=>entrance.Approach(exit+Vector2.up*gap,Vector2.zero,t+seconds,.75f,2);
+        Check(!Near(.5f,1.99) && Near(.5f,2) && !Near(.5f,6),"stationary boundary once");
+        Check(!Near(1,7) && !Near(.3f,8) && !Near(1,9) && !Near(.3f,10),"leave resets reminder");
         entrance.Hide();
-        Check(!Push(20),"interrupted boundary attempt");
-        entrance.Approach(exit,Vector2.zero,t+21);
+        Check(!Near(.3f,12) && Near(.3f,14),"interrupted boundary attempt");
+        Near(1,15);
         player.position=World(ShopPoint);Interact();Yes();Yes();Yes();Yes();
         Check(!equipped && offer && coins==0 && mode==Mode.Walk,"price gate");
         player.position=World(TraderPoint);
@@ -46,6 +43,7 @@ public sealed partial class ParkQuest
         {
             Hatch();
             Grab(bugs[0].at);Release(pocket.center);
+            Check(coins==i+1 && flying.Count==i+1,"one reward per catch");
             if(i==0 && price>1){LeaveTask();Check(coins==1,"bank");Yes();}
         }
         LeaveTask();choices[1]();
@@ -73,6 +71,11 @@ public sealed partial class ParkQuest
         player.position=World(start);
         Begin(Mode.Map);Grab(MapPoint(treasure));Check(!correct,"wrong pin");
         Grab(MapPoint(Pos));Check(!correct,"no second choice");
+        Display();
+        Check(review && answerTime-Time.unscaledTime>=mapReviewSeconds-.01f,"review delay");
+        Check(actualPin.gameObject.activeInHierarchy && Vector2.Distance(UI.ToStage(actualPin.position),MapPoint(Pos))<.1f &&
+              Vector2.Distance(UI.ToStage(UI["answer"].rect.position),answer)<.1f,"map pins");
+        Check(searchArea.rect.Contains(searchArea.InverseTransformPoint(UI.FromStage(MapPoint(treasure)))),"treasure in shaded area");
         answerTime=0;PlayFrame();Display();
         Check(mode==Mode.Walk && !review && !listening && !UI["talk"].rect.gameObject.activeSelf,"wrong pin closes map");
         Begin(Mode.Map);Grab(MapPoint(Pos));Check(correct && Direction==3,"map bearing");
@@ -135,6 +138,8 @@ public sealed partial class ParkQuest
     // 不开麦、不访问云端。模拟三个接口，仍走实际分包、解析、音色选择、播放和动作检查。
     sealed class FakeSpeech : IParkSpeech
     {
+        public Role speaker=Role.Le;
+        public string[] flags=Array.Empty<string>();
         public int sent,spoken;
         public string voice;
         public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
@@ -154,11 +159,11 @@ public sealed partial class ParkQuest
         {
             sent++;
             var user=JObject.Parse((string)body["messages"][1]["content"]);
-            if((string)user["state"]["current"]!="Mei" || (string)user["speech"]!="小乐，我们来一起玩吧" ||
+            if((flags.Length==0 && (string)user["state"]["current"]!="Mei") || (string)user["speech"]!="小乐，我们来一起玩吧" ||
                 body["tools"]!=null || (bool)body["response_format"]["json_schema"]["strict"]!=true)
                 throw new Exception("request");
             return Task.FromResult(JObject.FromObject(new {choices=new[]{new {
-                finish_reason="stop",message=new {content=SampleReply(Role.Le).ToString()}
+                finish_reason="stop",message=new {content=SampleReply(speaker,flags).ToString()}
             }}}));
         }
 
@@ -225,6 +230,32 @@ public sealed partial class ParkQuest
         }
     }
 
+    void VerifyNarratedGame(Role speaker,string flag,Mode expected)
+    {
+        var fake=new FakeSpeech {speaker=speaker,flags=new[]{flag}};
+        activeRole=CurrentRole;
+        call=new ParkVoiceSession(fake,streamOutput,false);
+        call.StartInput();call.Append(new byte[640]);call.EndInput();
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        while(call!=null && clock.ElapsedMilliseconds<1500)
+        {
+            call.Tick(.01f,.8f,false,RequestReply,ChooseVoice,ApplyReply);
+            EnterNarratedGame();
+            Thread.Sleep(1);
+        }
+        if(mode!=expected || taskNarration==null || taskNarration.ConversationVisible || call!=null)
+            throw new Exception("game must open before speech playback");
+        while(!taskNarration.ConversationVisible && clock.ElapsedMilliseconds<2000)
+        {
+            PumpNarration();
+            Thread.Sleep(1);
+        }
+        Display();
+        if(!taskNarration.ConversationVisible || fake.spoken!=1 || fake.voice!=SpeakerVoice(speaker) ||
+            UI["talk"].rect.gameObject.activeSelf || !UI["tools"].rect.gameObject.activeSelf)
+            throw new Exception("game narration and UI");
+    }
+
     public void VerifyNpcRoute()
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
@@ -279,10 +310,11 @@ public sealed partial class ParkQuest
         Check(afterReply==AfterReply.Hunt && !Allowed(Example(Role.Trader,"wantCatchCricket")),"no repeat");
         FinishAction();
         Check(mode==Mode.Hunt,"hunt");
-        score=price+1;LeaveTask();
+        for(int i=0;i<=price;i++){held=0;Release(pocket.center);}
+        LeaveTask();
         Check(coins==price+1 && lastCatch==coins,"reward");
-        Turn(Role.Trader,"wantCatchCricket");
-        FinishAction();Check(mode==Mode.Hunt && score==0,"replay");
+        VerifyNarratedGame(Role.Trader,"wantCatchCricket",Mode.Hunt);
+        Check(mode==Mode.Hunt && score==0,"replay");
         LeaveTask();Check(coins==price+1,"replay reward");
         Turn(Role.Trader,"endConversation");FinishAction();
         player.position=World(ShopPoint);
@@ -296,8 +328,8 @@ public sealed partial class ParkQuest
         Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"duplicate payment");
         FinishAction();
         Check(equipped && coins==1,"purchase");
-        Friend(true);Turn(Role.Le,"wantOpenMap");FinishAction();
-        Check(mode==Mode.Map,"map");Walk();
+        Friend(true);VerifyNarratedGame(Role.Le,"wantOpenMap",Mode.Map);
+        Check(mode==Mode.Map,"map");Grab(MapPoint(Pos));Check(taskNarration==null,"no overlapping map speech");Walk();
         Comfort();VerifyComfortTurns();
         broken=true;Friend(true);Turn(Role.Le,"wantRepair");FinishAction();
         Check(mode==Mode.Fix,"repair");Walk();

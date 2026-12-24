@@ -77,8 +77,51 @@ public sealed partial class ParkQuest
         };
     }
 
+    ParkVoiceSession taskNarration;
+
+    void StopNarration()
+    {
+        taskNarration?.Dispose();
+        taskNarration=null;
+    }
+
+    void EnterNarratedGame()
+    {
+        var session=call;
+        var reply=session.GameReply;
+        if(reply==null)return;
+        ApplyReply(reply);
+        // 把本轮 TTS 转交给小游戏。先释放麦克风，切换界面时保留合成请求。
+        session.Log.Write("Unity 执行动作",$"{activeRole}  {afterReply}  同步讲解");
+        session.DetachNarration();
+        call=null;
+        try
+        {
+            FinishAction(true);
+            taskNarration=session;
+        }
+        catch{session.Dispose();throw;}
+    }
+
+    void PumpNarration()
+    {
+        if(taskNarration==null)return;
+        try
+        {
+            taskNarration.PlayReadyAudio(null);
+            if(taskNarration.ConversationVisible && !taskNarration.Speaking)StopNarration();
+        }
+        catch(Exception e)
+        {
+            Debug.LogWarning("[豆包] 游戏讲解未能播放 "+e.GetType().Name);
+            StopNarration();
+            PlayLocalRules();
+        }
+    }
+
     void StopVoice()
     {
+        StopNarration();
         var old=call;
         call=null;
         activeRole=Role.None;
@@ -229,6 +272,7 @@ public sealed partial class ParkQuest
                 return;
             }
             call.Tick(voiceThreshold,voiceSilence,allowMerchantInterruption,RequestReply,ChooseVoice,ApplyReply);
+            EnterNarratedGame();
         }
         catch(Exception e) when(call!=null && (e is InvalidNpcReply || (call.Stage=="方舟" && e is Newtonsoft.Json.JsonException)))
         {
@@ -482,29 +526,44 @@ internal sealed class ParkVoiceSession : IDisposable
             string voice=chooseVoice(pending);
             chat=null;
             Speak(pending.reply,voice);
+            if(GameReply!=null)return;
         }
-        if(tts!=null && tts.IsCompleted)
-        {
-            var data=tts.GetAwaiter().GetResult();
-            ReleaseAudio();
-            output.clip=AudioClip.Create("NPC",data.Length,1,Rate,false);
-            if(!output.clip.SetData(data,0))throw new InvalidOperationException("无法播放语音");
-            if(pending!=null)apply(pending);
-            Caption=line;
-            ConversationVisible=true;
-            History.Add(new JObject {["speech"]=heard,["speaker"]=pending?.speaker.ToString()??"current",["reply"]=line});
-            if(History.Count>6)History.RemoveAt(0);
-            pending=null;
-            heard=null;
-            tts=null;
-            if(mic)offset=Mathf.Max(0,Microphone.GetPosition(null));
-            output.Play();
-            AudioSettings.GetDSPBufferSize(out int size,out int buffers);
-            playingUntil=Time.realtimeSinceStartup+output.clip.length+(float)size*buffers/Mathf.Max(1,AudioSettings.outputSampleRate)+.08f;
-            Log.Write("← TTS",$"播放 {output.clip.length:F2} 秒");
-            return;
-        }
+        if(tts!=null && tts.IsCompleted){PlayReadyAudio(apply);return;}
         Capture(Mathf.Max(.0001f,threshold),silence,interrupt);
+    }
+
+    internal ParkReply GameReply=>pending!=null &&
+        (pending.wantCatchCricket || pending.wantOpenMap || pending.wantRepair)?pending:null;
+
+    internal void DetachNarration()
+    {
+        CloseMic();
+        ReleaseAudio();
+        pending=null;
+        Caption=line;
+        History.Clear();
+    }
+
+    internal void PlayReadyAudio(Action<ParkReply> apply)
+    {
+        if(tts==null || !tts.IsCompleted)return;
+        var data=tts.GetAwaiter().GetResult();
+        ReleaseAudio();
+        output.clip=AudioClip.Create("NPC",data.Length,1,Rate,false);
+        if(!output.clip.SetData(data,0))throw new InvalidOperationException("无法播放语音");
+        if(pending!=null)apply(pending);
+        Caption=line;
+        ConversationVisible=true;
+        History.Add(new JObject {["speech"]=heard,["speaker"]=pending?.speaker.ToString()??"current",["reply"]=line});
+        if(History.Count>6)History.RemoveAt(0);
+        pending=null;
+        heard=null;
+        tts=null;
+        if(mic)offset=Mathf.Max(0,Microphone.GetPosition(null));
+        output.Play();
+        AudioSettings.GetDSPBufferSize(out int size,out int buffers);
+        playingUntil=Time.realtimeSinceStartup+output.clip.length+(float)size*buffers/Mathf.Max(1,AudioSettings.outputSampleRate)+.08f;
+        Log.Write("← TTS",$"播放 {output.clip.length:F2} 秒");
     }
 
     void ReleaseAudio()
@@ -517,15 +576,20 @@ internal sealed class ParkVoiceSession : IDisposable
         UnityEngine.Object.Destroy(clip);
     }
 
-    public void Dispose()
+    void CloseMic()
     {
-        cancel.Cancel();
         if(mic)
         {
             Microphone.End(null);
             UnityEngine.Object.Destroy(mic);
             mic=null;
         }
+    }
+
+    public void Dispose()
+    {
+        cancel.Cancel();
+        CloseMic();
         ReleaseAudio();
         // 网络层仍可能读取 token；等请求退出再回收资源。
         var job=(Task)asr??(Task)chat??tts;

@@ -339,7 +339,7 @@ public sealed partial class ParkQuest
             if(want.x!=from.x && Free(new Vector2(want.x,p.y)))p.x=want.x;
             if(want.y!=from.y && Free(new Vector2(p.x,want.y)))p.y=want.y;
         }
-        if(!equipped && entrance.Approach(p,step,Time.unscaledTimeAsDouble) && thought==null)Thought(LimitThought);
+        if(!equipped && thought==null && entrance.Approach(p,step,Time.unscaledTimeAsDouble,entranceDistance,entranceSeconds))Thought(LimitThought);
         // Players has a rotated, scaled parent. Writing the same world position back
         // every frame drifts in local space. Use the resolved planar step for facing.
         movement=World(p-from,0);

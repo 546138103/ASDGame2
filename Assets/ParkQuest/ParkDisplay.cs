@@ -42,6 +42,7 @@ public sealed partial class ParkQuest
         float minWidth=merchantLabel.GetPreferredValues("探险家哥哥").x+20;
         if(panel.rect.width<minWidth)panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,minWidth);
         UI.EnsureViewButton();
+        PrepareTaskFeedback();
         talkHint=UI["talk"].rect.Find("键盘操作提示")?.GetComponent<TMPro.TextMeshProUGUI>();
         if(talkHint)originalTalkHint=talkHint.text;
         posePanel=Instantiate(Resources.Load<ParkPosePanel>("Park/PoseCalibration"),UI.stage,false);
@@ -93,6 +94,7 @@ public sealed partial class ParkQuest
         if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
         if(introShowing)UI.Show("mic",false);
         UI.Label("mic",call!=null?(call.Connected?(listening?"关闭语音 V":ParkShopDialogue.Name(activeRole)+"  V"):"连接中 V"):armed?"关闭语音 V":"角色语音 V");
+        DisplayRewards();
         bool sad=Crying;
         UI.Show("tears",sad);
         bool voiceTalking=listening && !calibrating;
@@ -203,6 +205,7 @@ public sealed partial class ParkQuest
         UI.Label("camera",useCamera?"切到鼠标":"开相机");UI.Label("exit",map?"返回":"结束本轮");
         UI.Show("taskHint",!review);
         UI.Label("taskHint",hands.status+"     /     H  切换输入     ·     掌心瞄准，握拳抓取，张手松开     ·     鼠标拖放");
+        if(taskNarration!=null && !review)UI.Label("taskHint",taskNarration.Caption);
         bool drawHand=!review && hands.visible && !Input.GetMouseButton(0);
         UI.Show("hand",drawHand);
         if(drawHand){UI.Move("hand",pointer);UI["hand"].shape.Track(hands);}
@@ -226,13 +229,14 @@ public sealed partial class ParkQuest
         }
         else if(map)
         {
+            ShowSearchArea();
             UI.Show("answer",review);
+            actualPin.gameObject.SetActive(review);
             if(review)
             {
-                UI.Move("answer",correct?MapPoint(Pos):answer);
-                UI["answerDot"].shape.color=correct?green:red;UI.Label("answer",correct?"你在这里":"位置不对");
+                ShowMapAnswer();
             }
-            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"下次再看看\n路和树的位置。"):"上方是前方\n\n看看周围的景物\n\n找出你的位置");
+            UI.Label("clue",review?(correct?"答对啦！\n宝藏在你的\n"+compass[Direction]:"看看两个点\n附近的路和树\n有什么不同？"):"红色是寻宝范围\n\n看看周围的景物\n找出你的位置");
         }
         else
         {
@@ -245,5 +249,130 @@ public sealed partial class ParkQuest
             UI.Show("screwDrag",held>=0);
             if(held>=0){UI.Move("screwDrag",pointer);UI["screwDrag"].shape.SetSpecimen(tray[held]);}
         }
+    }
+
+    RectTransform searchArea,actualPin,wallet,walletIcon;
+    TMPro.TextMeshProUGUI actualText,walletText;
+    readonly List<(RectTransform coin,float began)> flying=new();
+    readonly Stack<RectTransform> storedCoins=new();
+    float lastDeposit=-10f;
+
+    static ParkShape Badge(Transform parent,string title,Color color,Vector2 size,float radius)
+    {
+        var go=new GameObject(title,typeof(RectTransform),typeof(ParkShape));
+        var shape=go.GetComponent<ParkShape>();
+        shape.rectTransform.SetParent(parent,false);
+        shape.rectTransform.sizeDelta=size;
+        shape.radius=radius;
+        shape.color=color;
+        shape.raycastTarget=false;
+        return shape;
+    }
+
+    // 复用场景中已经调过的徽章和标签，所有新图形都不拦截手势或点击。
+    void PrepareTaskFeedback()
+    {
+        searchArea=Badge(UI["atlas"].rect,"寻宝范围",searchTint,Vector2.zero,6).rectTransform;
+        var pin=UI["answer"].rect;
+        actualPin=Instantiate(pin,pin.parent);
+        actualPin.SetSiblingIndex(pin.GetSiblingIndex());
+        actualPin.name="实际位置";
+        actualText=actualPin.GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
+        actualPin.Find(UI["answerDot"].rect.name).GetComponent<ParkShape>().color=green;
+        UI["answerDot"].shape.color=new Color32(41,102,209,255);
+        wallet=Instantiate((RectTransform)UI["coins"].rect.parent,UI.stage);
+        wallet.name="小游戏 · 寻宝币";
+        walletIcon=(RectTransform)wallet.GetChild(0);
+        walletText=wallet.GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
+        wallet.gameObject.SetActive(false);
+    }
+
+    void ShowSearchArea()
+    {
+        var size=Vector2.Max(Vector2.one,mapSearchSize);
+        Rect zone=Zone(mapSearchCenter,size);
+        var map=atlasRect;
+        Vector2 a=Vector2.Max(map.min,MapPoint(new Vector2(zone.xMin,zone.yMax)));
+        Vector2 b=Vector2.Min(map.max,MapPoint(new Vector2(zone.xMax,zone.yMin)));
+        searchArea.sizeDelta=Vector2.Max(Vector2.zero,b-a);
+        searchArea.position=UI.FromStage((a+b)*.5f);
+        searchArea.GetComponent<ParkShape>().color=searchTint;
+    }
+
+    void ShowMapAnswer()
+    {
+        var actual=MapPoint(Pos);
+        var selected=UI["answer"].rect;
+        float distance=Vector2.Distance(actual,answer);
+        // 两点很近时让蓝点缩小，绿色外圈和蓝色中心仍能同时看到。
+        bool overlap=distance<24;
+        UI.Move("answer",answer);
+        actualPin.position=UI.FromStage(actual);
+        var dot=UI["answerDot"].rect;
+        dot.localScale=Vector3.one*(overlap?.5f:1f);
+        selected.GetComponent<ParkShape>().color=overlap?Color.clear:Color.white;
+        UI.Label("answer","你选的");
+        actualText.text="你在这里";
+        var map=atlasRect;
+        void Place(TMPro.TextMeshProUGUI label,Vector2 p,Vector2 other,bool above)
+        {
+            var tag=(RectTransform)label.rectTransform.parent;
+            Vector2 pos=p+Vector2.up*(above?-38:38);
+            if(pos.y<map.yMin+16 || pos.y>map.yMax-16)
+            {
+                // 靠边时把标签移到点的侧面，给另一个点和上方工具栏留空间。
+                float dx=p.x<=other.x?-74:74;
+                pos=p+Vector2.right*dx;
+            }
+            tag.position=UI.FromStage(pos);
+        }
+        Place(actualText,actual,answer,actual.y<=answer.y);
+        Place(UI["answer"].text,answer,actual,actual.y>answer.y);
+    }
+
+    void RewardCoin()
+    {
+        coins++;
+        var coin=storedCoins.Count>0?storedCoins.Pop():NewCoin();
+        coin.position=UI.FromStage(pocket.center);
+        coin.gameObject.SetActive(true);
+        coin.SetAsLastSibling();
+        flying.Add((coin,Time.unscaledTime));
+    }
+
+    RectTransform NewCoin()
+    {
+        var coin=Badge(UI.stage,"入袋奖励",new Color32(196,111,16,255),Vector2.one*35,18).rectTransform;
+        Badge(coin,"金币",yellow,Vector2.one*30,15);
+        Badge(coin,"内圈",new Color32(242,158,25,255),Vector2.one*22,11);
+        Badge(coin,"高光",new Color32(255,242,151,255),new Vector2(6,15),3);
+        return coin;
+    }
+
+    void DisplayRewards()
+    {
+        bool show=mode==Mode.Hunt || (mode==Mode.Talk && who=="蟋蟀商人" && refreshCoinDialog!=null) ||
+            flying.Count>0 || Time.unscaledTime-lastDeposit<.35f;
+        if(wallet.gameObject.activeSelf!=show)wallet.gameObject.SetActive(show);
+        if(!show)return;
+        var target=UI.Area("pocket");
+        wallet.position=UI.FromStage(new Vector2(target.center.x,128));
+        float now=Time.unscaledTime;
+        for(int i=flying.Count-1;i>=0;i--)
+        {
+            var (coin,began)=flying[i];
+            float t=Mathf.Clamp01((now-began)/.65f);
+            float arc=Mathf.Sin(t*Mathf.PI);
+            var p=Vector2.Lerp(target.center,UI.ToStage(walletIcon.position),t);
+            coin.position=UI.FromStage(p+Vector2.left*(115*arc));
+            coin.localScale=new Vector3(.74f+.26f*Mathf.Cos(t*4*Mathf.PI),1,1)*(1+.35f*arc);
+            if(t<1)continue;
+            coin.gameObject.SetActive(false);
+            storedCoins.Push(coin);
+            flying.RemoveAt(i);
+            lastDeposit=now;
+        }
+        walletText.text=Mathf.Max(0,coins-flying.Count)+"  寻宝币";
+        wallet.localScale=Vector3.one*(1+.13f*Mathf.Sin(Mathf.PI*Mathf.Clamp01((now-lastDeposit)/.28f)));
     }
 }

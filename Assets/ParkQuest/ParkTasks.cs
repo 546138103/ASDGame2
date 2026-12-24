@@ -3,6 +3,15 @@ using System.Collections.Generic;
 
 public sealed partial class ParkQuest
 {
+    [Header("地图反馈")]
+    [InspectorName("选点后停留（秒）"),Min(1)] public float mapReviewSeconds=6;
+    [InspectorName("寻宝范围中心 (X, Z)")] public Vector2 mapSearchCenter=new(1.15f,-3.6f);
+    [InspectorName("寻宝范围宽深 (X, Z)")] public Vector2 mapSearchSize=new(23.8f,13.2f);
+    [InspectorName("寻宝范围颜色")] public Color searchTint=new Color32(236,54,61,74);
+    [Header("装备区提醒")]
+    [InspectorName("边界提醒距离（米）"),Min(.05f)] public float entranceDistance=.75f;
+    [InspectorName("靠近停留（秒）"),Min(.1f)] public float entranceSeconds=2;
+
     struct Bug {public Vector2 at;public float born;}
     readonly List<Bug> bugs=new();
     readonly int[] tray=new int[16];
@@ -12,17 +21,24 @@ public sealed partial class ParkQuest
     float timeLeft,spawn,ready,answerTime;
     Vector2 pointer,answer;
     bool lastGrip,handDrag,correct,review;
-    void Begin(Mode game)
+    void PlayLocalRules()
+    {
+        if(mode==Mode.Map)MapAudio(邀请定位?邀请定位:Resources.Load<AudioClip>("Park/Voice/map"));
+        else if(mode==Mode.Hunt)Speak("play");
+    }
+
+    void Begin(Mode game,bool narrated=false)
     {
         ClearThought();
         StopVoice();
+        StopMapAudio();
         mode=game;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
         toastUntil=0;
         ready=Time.time+.65f;
-        if(game==Mode.Hunt){timeLeft=huntSeconds;spawn=0;Speak("play");}
-        if(game==Mode.Fix){timeLeft=repairSeconds;FillTray();Speak(null);}
-        if(game==Mode.Map) MapAudio(邀请定位);
+        if(game==Mode.Hunt){timeLeft=huntSeconds;spawn=0;}
+        if(game==Mode.Fix){timeLeft=repairSeconds;FillTray();}
+        if(!narrated)PlayLocalRules();
         StopPoseCapture(useCamera);
         if(useCamera)hands.Open(cameraIndex,webcam);
     }
@@ -58,6 +74,7 @@ public sealed partial class ParkQuest
     }
     void PlayFrame()
     {
+        PumpNarration();
         if(Input.GetKeyDown(KeyCode.Escape) && !review) {LeaveTask();return;}
         if(review)
         {
@@ -103,22 +120,25 @@ public sealed partial class ParkQuest
         }
         else if(mode==Mode.Map && !review && atlasRect.Contains(p))
         {
+            StopNarration();
             answer=p;
             var delta=MapPoint(Pos)-p;
             correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
             review=true;
             AudioClip[] directions={前方,右前方,右方,右后方,后方,左后方,左方,左前方};
-            if(correct)MapAudio(思考,答对,directions[Direction]);else MapAudio(思考,答错);
-            answerTime=Time.unscaledTime+3f;
+            float duration=correct?MapAudio(思考,答对,directions[Direction]):MapAudio(思考,答错);
+            answerTime=Time.unscaledTime+Mathf.Max(mapReviewSeconds,duration,1f);
             if(correct)fx.PlayOneShot(ding);
         }
     }
     void Release(Vector2 p)
     {
         int item=held;held=-1;
+        if(item<0)return;
         if(mode==Mode.Hunt && UI.Contains("pocket",p))
         {
             score++;fx.PlayOneShot(ping);
+            RewardCoin();
         }
         if(mode==Mode.Fix && (UI.Contains("hole",p) || Vector2.Distance(p,hole)<UI.Area("hole").height*.72f))
         {
@@ -137,7 +157,7 @@ public sealed partial class ParkQuest
         if(mode==Mode.Hunt)
         {
             lastCatch=score;
-            coins+=lastCatch;
+            // 入袋时已逐只到账，结束时只汇报本轮战果。
             string Result()=>$"这一轮收到了 {score} 只蟋蟀，给你 {score} 枚寻宝币。你们共有 {coins} 枚。"+
                 (coins<price?$"买装备还差 {price-coins} 枚。":"");
             Say("蟋蟀商人",Result(),"再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);

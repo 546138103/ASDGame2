@@ -8,10 +8,9 @@ internal sealed class ParkEntrance
     static readonly Rect Area=Rect.MinMaxRect(-31.5f,12.65f,-20f,28.5f);
     static readonly Vector2[] Outward={Vector2.left,Vector2.right,Vector2.down,Vector2.up};
     const float Preview=3f;
-    const double ReminderDelay=3;
     readonly bool[] approaching=new bool[4];
     readonly float[] fades=new float[4];
-    double? pushingSince;
+    double? nearSince;
     int lastInputFrame;
     bool reminded;
 
@@ -21,29 +20,32 @@ internal sealed class ParkEntrance
         0=>p.x-Area.xMin,1=>Area.xMax-p.x,2=>p.y-Area.yMin,_=>Area.yMax-p.y
     };
 
-    public bool Approach(Vector2 p,Vector2 step,double now)
+    public bool Approach(Vector2 p,Vector2 step,double now,float radius,float delay)
     {
-        bool pushing=false;
+        bool near=false;
         var direction=step.normalized;
         for(int i=0;i<4;i++)
         {
             float distance=Gap(p,i);
             float towards=Vector2.Dot(direction,Outward[i]);
+            if(distance<=radius)
+            {
+                near=true;
+                approaching[i]=true;
+                continue;
+            }
             if(distance>Preview || towards<-.05f)approaching[i]=false;
             if(distance>Preview || towards<=.05f)continue;
             approaching[i]=true;
-            // p is the actual position after clamping and collision checks.
-            if(distance<=0)pushing=true;
         }
-        if(!pushing || Time.frameCount-lastInputFrame>1)pushingSince=null;
+        if(!near || Time.frameCount-lastInputFrame>1)nearSince=null;
         lastInputFrame=Time.frameCount;
-        if(!pushing)return false;
-        if(!pushingSince.HasValue)
+        if(!near){reminded=false;return false;}
+        if(!nearSince.HasValue)
         {
-            pushingSince=now;
-            reminded=false;
+            nearSince=now;
         }
-        if(reminded || now-pushingSince.Value<=ReminderDelay)return false;
+        if(reminded || now-nearSince.Value<delay)return false;
         reminded=true;
         return true;
     }
@@ -81,7 +83,7 @@ internal sealed class ParkEntrance
 
     public void Hide()
     {
-        pushingSince=null;
+        nearSince=null;
         if(renderer)renderer.enabled=false;
         System.Array.Clear(fades,0,fades.Length);
         System.Array.Clear(approaching,0,approaching.Length);
