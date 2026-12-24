@@ -14,7 +14,7 @@ using Newtonsoft.Json.Linq;
 // 网络层只传输音频和文本。三个接口各自鉴权，不接触场景或执行动作。
 internal interface IParkSpeech
 {
-    Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token);
+    Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent);
     Task<JObject> Chat(JObject body,CancellationToken token);
     Task<float[]> Synthesize(string line,string voice,CancellationToken token);
 }
@@ -124,7 +124,7 @@ internal sealed class DoubaoSpeech : IParkSpeech
         return packet.ToArray();
     }
 
-    static async Task Upload(ClientWebSocket socket,BlockingCollection<byte[]> frames,CancellationToken token)
+    static async Task Upload(ClientWebSocket socket,BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
     {
         Task Send(int seq,byte[] data)=>socket.SendAsync(new ArraySegment<byte>(Frame(seq,data)),WebSocketMessageType.Binary,true,token);
         var spec=new {
@@ -142,6 +142,7 @@ internal sealed class DoubaoSpeech : IParkSpeech
         }
         if(pending==null)throw new InvalidDataException("ASR 无音频");
         await Send(-index,pending).ConfigureAwait(false);
+        tailSent();
     }
 
     internal static JObject Decode(byte[] data,out bool final)
@@ -183,7 +184,7 @@ internal sealed class DoubaoSpeech : IParkSpeech
         }
     }
 
-    public async Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token)
+    public async Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(32000);
@@ -194,7 +195,7 @@ internal sealed class DoubaoSpeech : IParkSpeech
         socket.Options.SetRequestHeader("X-Api-Request-Id",Guid.NewGuid().ToString());
         await socket.ConnectAsync(new Uri(AsrUrl),timeout.Token).ConfigureAwait(false);
         var receive=Receive(socket,timeout.Token);
-        var send=Task.Run(()=>Upload(socket,frames,timeout.Token),timeout.Token);
+        var send=Task.Run(()=>Upload(socket,frames,timeout.Token,tailSent),timeout.Token);
         try
         {
             var first=await Task.WhenAny(send,receive).ConfigureAwait(false);

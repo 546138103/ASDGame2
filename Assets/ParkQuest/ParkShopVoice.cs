@@ -24,7 +24,7 @@ public sealed partial class ParkQuest
     public string meiVoice="zh_female_tuanzi_uranus_bigtts";
     [Min(1)] public float introSeconds=6;
     [InspectorName("方舟文本模型")] public string dialogueModel="doubao-seed-2-1-lite-260915";
-    [InspectorName("开始说话音量 (RMS)"),Range(.001f,.08f)] public float voiceThreshold=.012f;
+    [InspectorName("开始说话音量 (RMS)"),Tooltip("最低音量门槛，环境底噪偏高时自动上调。"),Range(.001f,.08f)] public float voiceThreshold=.012f;
     [InspectorName("停顿断句时长（秒）"),Range(.3f,2)] public float voiceSilence=.8f;
     ParkVoiceSession call;
     DoubaoSpeech provider;
@@ -250,6 +250,56 @@ public sealed partial class ParkQuest
     }
 }
 
+// 每帧 20ms。用近期音量的低分位数估计底噪，避免单个响声抬高门槛。
+internal sealed class ParkVoiceGate
+{
+    readonly float[] window=new float[80],sorted=new float[80];
+    int cursor,filled,hot,quiet;
+    float startGate,peak,previous;
+    internal float Threshold {get;private set;}
+    internal float Noise {get;private set;}
+    internal float Level {get;private set;}
+
+    // 未录音时返回是否开口，录音期间返回是否断句。
+    internal bool Step(float rms,float minimum,float pause,bool recording)
+    {
+        Level=rms;
+        window[cursor]=rms;
+        cursor=(cursor+1)%window.Length;
+        filled=Math.Min(filled+1,window.Length);
+        Array.Copy(window,sorted,filled);
+        Array.Sort(sorted,0,filled);
+        Noise=sorted[filled/5];
+
+        if(!recording)
+        {
+            // 首次启动用 200ms 估计底噪，这段音频仍在预录缓冲区内。
+            Threshold=Mathf.Max(minimum,Noise*1.65f);
+            hot=rms>=Threshold?hot+1:0;
+            if(filled<10 || hot<3)return false;
+            startGate=Threshold;
+            previous=peak=rms;
+            hot=quiet=0;
+            return true;
+        }
+
+        // 只用连续响声更新峰值。限制自适应门槛，避免把持续说话学成底噪。
+        peak=Mathf.Max(peak,Mathf.Min(previous,rms));
+        previous=rms;
+        Threshold=Mathf.Max(startGate,Mathf.Min(Noise*1.55f,peak*.6f));
+        if(rms>=Threshold)
+        {
+            // 一两个 20ms 尖峰只暂停计时。连续 60ms 说明孩子又开始说话。
+            if(++hot>=3)quiet=0;
+            return false;
+        }
+        hot=0;
+        return ++quiet>=Mathf.CeilToInt(Mathf.Max(.25f,pause)*50);
+    }
+
+    internal void ResetPause()=>hot=quiet=0;
+}
+
 // 一个对象拥有本次交谈的麦克风、取消令牌和待处理的三个异步请求。
 // Tick 只在 Unity 主线程运行。切换场景或退出对话后，旧请求没有回写入口。
 internal sealed class ParkVoiceSession : IDisposable
@@ -265,7 +315,11 @@ internal sealed class ParkVoiceSession : IDisposable
     readonly byte[] packet=new byte[Block*2*10];
     BlockingCollection<byte[]> frames;
     AudioClip mic;
-    int offset,hot,quiet,count,used;
+    int offset,count,used;
+    readonly ParkVoiceGate gate=new();
+    readonly System.Diagnostics.Stopwatch inputClock=new();
+    int sentAt=-1;
+    bool loggedSend;
     float playingUntil;
     Task<JObject> asr,chat;
     Task<float[]> tts;
@@ -309,38 +363,40 @@ internal sealed class ParkVoiceSession : IDisposable
         {
             offset=end;
             preRoll.Clear();
-            hot=0;
+            gate.ResetPause();
             return;
         }
         while((end-offset+mic.samples)%mic.samples>=Block)
         {
             mic.GetData(samples,offset);
             offset=(offset+Block)%mic.samples;
-            float energy=0;
+            float energy=0,sum=0;
             var pcm=new byte[Block*2];
             for(int i=0;i<Block;i++)
             {
                 float f=samples[i];
                 energy+=f*f;
+                sum+=f;
                 short v=(short)(Mathf.Clamp(f,-1,1)*32767);
                 pcm[i*2]=(byte)v;
                 pcm[i*2+1]=(byte)(v>>8);
             }
-            bool loud=energy>=threshold*threshold*Block;
+            // 去除直流偏置，仅影响分段，不改变交给 ASR 的原始音频。
+            float mean=sum/Block;
+            float rms=Mathf.Sqrt(Mathf.Max(0,energy/Block-mean*mean));
+            bool boundary=gate.Step(rms,threshold,silence,frames!=null);
             if(frames==null)
             {
                 preRoll.Enqueue(pcm);
                 if(preRoll.Count>15)preRoll.Dequeue();
-                hot=loud?hot+1:0;
-                if(hot<3)continue;
+                if(!boundary)continue;
                 if(Speaking)ReleaseAudio();
                 StartInput();
                 while(preRoll.Count>0)Append(preRoll.Dequeue());
                 continue;
             }
             Append(pcm);
-            quiet=loud?0:quiet+1;
-            if(quiet>=Mathf.Max(.25f,silence)*50 || count>=900)
+            if(boundary || count>=900)
             {
                 EndInput();
                 break;
@@ -351,10 +407,13 @@ internal sealed class ParkVoiceSession : IDisposable
     internal void StartInput()
     {
         Log.Begin();
-        Log.Write("→ ASR","16 kHz 单声道");
-        hot=quiet=count=used=0;
+        inputClock.Restart();
+        loggedSend=false;
+        sentAt=-1;
+        Log.Write("→ ASR 开始识别",$"音量={gate.Level:F4} 底噪={gate.Noise:F4} 门槛={gate.Threshold:F4}");
+        count=used=0;
         var input=frames=new BlockingCollection<byte[]>();
-        asr=Task.Run(()=>api.Recognize(input,cancel.Token));
+        asr=Task.Run(()=>api.Recognize(input,cancel.Token,()=>Volatile.Write(ref sentAt,(int)inputClock.ElapsedMilliseconds)));
     }
 
     internal void Append(byte[] chunk)
@@ -373,6 +432,8 @@ internal sealed class ParkVoiceSession : IDisposable
     {
         if(used>0)frames.Add(new ArraySegment<byte>(packet,0,used).ToArray());
         frames.CompleteAdding();
+        string reason=count>=900?"达到18秒上限":"检测到停顿";
+        Log.Write("本地断句",$"{reason}，音频含预录 {count*.02f:F2}s 音量={gate.Level:F4} 底噪={gate.Noise:F4} 门槛={gate.Threshold:F4}");
     }
 
     internal void DiscardReply()
@@ -388,13 +449,20 @@ internal sealed class ParkVoiceSession : IDisposable
     internal void Tick(float threshold,float silence,bool interrupt,Func<string,JObject> request,
         Func<ParkReply,string> chooseVoice,Action<ParkReply> apply)
     {
-        if(asr!=null && asr.IsCompleted)
+        bool completed=asr!=null && asr.IsCompleted;
+        int sent=Volatile.Read(ref sentAt);
+        if(asr!=null && sent>=0 && !loggedSend)
+        {
+            loggedSend=true;
+            Log.Write("→ ASR 已发送尾包",$"开口后 {sent/1000f:F2}s");
+        }
+        if(completed)
         {
             var result=asr.GetAwaiter().GetResult();
             // 判断孩子已经说完，返回最终转写。空转写不会调用文本模型。
             heard=(string)result["result"]?["text"];
             Log.LogRawJson("← ASR",result);
-            Log.Write("← ASR",heard);
+            Log.Write("← ASR 最终转写",$"尾包后 {(inputClock.ElapsedMilliseconds-sent)/1000f:F2}s  {heard}");
             frames.Dispose();
             frames=null;
             asr=null;

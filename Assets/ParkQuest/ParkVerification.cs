@@ -137,10 +137,11 @@ public sealed partial class ParkQuest
     {
         public int sent,spoken;
         public string voice;
-        public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token)
+        public Task<JObject> Recognize(BlockingCollection<byte[]> frames,CancellationToken token,Action tailSent)
         {
             var input=frames.GetConsumingEnumerable(token).Single();
             var packet=DoubaoSpeech.Frame(-2,input);
+            tailSent();
             if(packet[1]!=0x23 || packet[4]!=255 || packet[7]!=254)throw new Exception("ASR framing");
             var response=DoubaoSpeech.Frame(1,System.Text.Encoding.UTF8.GetBytes("{\"result\":{\"text\":\"小乐，我们来一起玩吧\"}}"));
             response[1]=0x93;
@@ -197,9 +198,37 @@ public sealed partial class ParkQuest
         InitializeSpeaker();
     }
 
+    // 只输入音量数值，无麦克风或网络依赖。
+    public static void VerifyVoiceGate()
+    {
+        void Check(bool ok,string item){if(!ok)throw new InvalidOperationException(item);}
+        foreach(float room in new[]{.002f,.018f,.026f})
+        {
+            var gate=new ParkVoiceGate();
+            bool Step(float rms,bool recording=true)=>gate.Step(rms,.012f,.8f,recording);
+            for(int i=0;i<100;i++)
+                Check(!Step(room*(1+.05f*(i%4)),false),"ambient triggered ASR");
+            for(int i=0;i<3;i++)Check(Step(.08f,false)==(i==2),"speech start");
+            for(int i=0;i<180;i++)Check(!Step(.08f),"continuous speech");
+            for(int i=0;i<30;i++)Check(!Step(room),"short pause");
+            for(int i=0;i<5;i++)Check(!Step(.07f),"resume");
+            int quiet=0;
+            for(int i=0;i<55;i++)
+            {
+                bool spike=i%10==5 || i%10==6;
+                if(!spike)quiet++;
+                bool stop=Step(spike?.065f:room);
+                Check(stop==(quiet==40),"end with short noise spikes");
+                if(stop)break;
+            }
+            Check(quiet==40,"pause never ended");
+        }
+    }
+
     public void VerifyNpcRoute()
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
+        VerifyVoiceGate();
         void Turn(Role role,params string[] flags)
         {
             if(mode==Mode.Walk)SyncWalkRole();
