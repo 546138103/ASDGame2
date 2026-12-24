@@ -178,7 +178,7 @@ public sealed partial class ParkQuest
             var merchant=needCoins?traderMerchant:shopMerchant;
             var destination=needCoins?TraderPoint:ShopPoint;
             string name=needCoins?"蟋蟀商人":"探险家哥哥";
-            Tag("tag2",merchant.LabelPosition(destination),Vector2.Distance(Pos,destination)<Mathf.Max(6,merchant.radius));
+            Tag("tag2",merchant.LabelPosition(destination),nearbyMerchant==merchant || Vector2.Distance(Pos,destination)<6f);
             UI.Label("tag2",name);
             bool showRoute=nearbyMerchant!=merchant;
             UI.Show("route",showRoute);

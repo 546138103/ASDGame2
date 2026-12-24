@@ -203,8 +203,8 @@ public sealed partial class ParkQuest
 
     string VoiceContext()=>
         $"附近={NearbyRole}  当前角色={activeRole}  模式={mode}  "+
-        $"蟋蟀商人距离/半径={Vector2.Distance(Pos,TraderPoint):F2}/{traderMerchant.radius:F2}m  "+
-        $"探险家哥哥距离/半径={Vector2.Distance(Pos,ShopPoint):F2}/{shopMerchant.radius:F2}m";
+        $"蟋蟀商人宽×深={TraderZone.width:F2}×{TraderZone.height:F2}m 范围内={TraderZone.Contains(Pos)}  "+
+        $"探险家哥哥宽×深={ShopZone.width:F2}×{ShopZone.height:F2}m 范围内={ShopZone.Contains(Pos)}";
 
     float MerchantDistance(Role role)=>Vector2.Distance(Pos,role==Role.Trader?TraderPoint:ShopPoint);
 

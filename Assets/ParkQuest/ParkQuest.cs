@@ -19,11 +19,24 @@ public sealed partial class ParkQuest : MonoBehaviour
     int price=>equipmentPrice;
 
     [Serializable]
-    public sealed class Merchant
+    public sealed class Merchant : ISerializationCallbackReceiver
     {
         [InspectorName("商人角色")] public Transform npc;
         [InspectorName("标签挂点")] public Transform labelAnchor;
-        [InspectorName("交互半径（米）"),Min(.1f)] public float radius=3.35f;
+        [InspectorName("交互宽度 X（米）"),Min(.1f)] public float width=6.7f;
+        [InspectorName("交互深度 Z（米）"),Min(.1f)] public float depth=6.7f;
+
+        // 老场景只保存了半径。首次读入时用原直径初始化矩形，后续保留独立的宽和深。
+        [SerializeField,HideInInspector] float radius;
+        public void OnBeforeSerialize() {}
+        public void OnAfterDeserialize()
+        {
+            if(radius<=0)return;
+            width=depth=2f*radius;
+            radius=0;
+        }
+
+        public Rect Area(Vector2 center)=>Zone(center,new Vector2(width,depth));
         public Vector2 Position(Vector2 fallback) => npc ? new Vector2(npc.position.x,npc.position.z) : fallback;
         public Vector3 LabelPosition(Vector2 fallback)
         {
@@ -40,6 +53,8 @@ public sealed partial class ParkQuest : MonoBehaviour
     [InspectorName("在 Scene 中显示商人交互范围")] public bool showMerchantZones=true;
     public Vector2 ShopPoint => shopMerchant.Position(shop);
     public Vector2 TraderPoint => traderMerchant.Position(trader);
+    public Rect ShopZone => shopMerchant.Area(ShopPoint);
+    public Rect TraderZone => traderMerchant.Area(TraderPoint);
     [Header("捉蟋蟀 · 一只一枚寻宝币")]
     [Min(1)] public float huntSeconds=30;
     [Min(.2f)] public float lifetime=1;
@@ -118,16 +133,15 @@ public sealed partial class ParkQuest : MonoBehaviour
     bool Playing => mode==Mode.Hunt || mode==Mode.Fix || mode==Mode.Map;
     Vector2 Pos => new(player.position.x,player.position.z);
     float Distance => Vector2.Distance(Pos,treasure);
-    Merchant NearbyMerchant
+    Merchant NearbyMerchant=>MerchantAt(Pos);
+    Merchant MerchantAt(Vector2 p)
     {
-        get
-        {
-            var p=Pos;
-            float toShop=Vector2.Distance(p,ShopPoint),toTrader=Vector2.Distance(p,TraderPoint);
-            if(toTrader<traderMerchant.radius && (toShop>=shopMerchant.radius || toTrader<toShop))
-                return traderMerchant;
-            return toShop<shopMerchant.radius ? shopMerchant : null;
-        }
+        var shopArea=ShopZone;
+        var traderArea=TraderZone;
+        if(!shopArea.Contains(p))return traderArea.Contains(p)?traderMerchant:null;
+        if(!traderArea.Contains(p))return shopMerchant;
+        // 只有两个矩形都命中时，才按到 NPC 的距离决定优先级。
+        return (p-traderArea.center).sqrMagnitude<(p-shopArea.center).sqrMagnitude?traderMerchant:shopMerchant;
     }
     string Mission => !equipped ? (!offer ? "到凉亭和探险家哥哥聊一聊" : coins<price?"去彩棚找蟋蟀商人":"回凉亭购买装备")
         : broken?"探测仪坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
