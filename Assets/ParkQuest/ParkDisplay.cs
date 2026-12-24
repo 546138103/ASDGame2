@@ -377,8 +377,7 @@ public sealed partial class ParkQuest
         wallet.localScale=Vector3.one*(1+.13f*Mathf.Sin(Mathf.PI*Mathf.Clamp01((now-lastDeposit)/.28f)));
     }
 
-    [Header("获得装备反馈")]
-    [Min(1),InspectorName("展示时长（秒）")] public float gearNoticeSeconds=4;
+    const float GearNoticeSeconds=4f;
     CanvasGroup gearNotice;
     RectTransform mapBadge,detectorBadge;
     float gearReceivedAt;
@@ -439,7 +438,7 @@ public sealed partial class ParkQuest
     {
         if(!gearNotice || !gearNotice.gameObject.activeSelf)return;
         float t=Time.unscaledTime-gearReceivedAt;
-        float left=gearNoticeSeconds-t;
+        float left=GearNoticeSeconds-t;
         if(left<=0 || Playing || mode==Mode.Win || mode==Mode.Reveal)
         {
             gearNotice.gameObject.SetActive(false);

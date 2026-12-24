@@ -276,7 +276,7 @@ public sealed partial class ParkQuest
             Thread.Sleep(1);
         }
         Display();
-        if(taskNarration==null || !taskNarration.ConversationVisible || fake.spokenText!=prompts.Instruction(Example(speaker,flag)) || fake.spoken!=1 || fake.voice!=SpeakerVoice(speaker) ||
+        if(taskNarration==null || !taskNarration.ConversationVisible || fake.spokenText!=ParkShopDialogue.Prompts.Instruction(Example(speaker,flag)) || fake.spoken!=1 || fake.voice!=SpeakerVoice(speaker) ||
             UI["talk"].rect.gameObject.activeSelf || !UI["tools"].rect.gameObject.activeSelf)
             throw new Exception("game narration and UI");
     }
@@ -285,8 +285,8 @@ public sealed partial class ParkQuest
     {
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         VerifyVoiceGate();
-        var noTasks=prompts.GameInstructions(new JObject {["nearby"]="None"});
-        Check(!noTasks.Contains(prompts.hunt) && !noTasks.Contains(prompts.map) && !noTasks.Contains(prompts.repair),"inactive games excluded");
+        var noTasks=ParkShopDialogue.Prompts.GameInstructions(new JObject {["nearby"]="None"});
+        Check(!noTasks.Contains(ParkShopDialogue.Prompts.Hunt) && !noTasks.Contains(ParkShopDialogue.Prompts.Map) && !noTasks.Contains(ParkShopDialogue.Prompts.Repair),"inactive games excluded");
         void Turn(Role role,params string[] flags)
         {
             if(mode==Mode.Walk)SyncWalkRole();
@@ -356,7 +356,7 @@ public sealed partial class ParkQuest
         Check(!Allowed(Example(Role.Explorer,"confirmPurchase")),"duplicate payment");
         FinishAction();
         Check(equipped && coins==1 && gearNotice && gearNotice.gameObject.activeSelf && mapBadge && detectorBadge,"purchase notice");
-        gearReceivedAt-=gearNoticeSeconds+1;UpdateGearNotice();
+        gearReceivedAt-=GearNoticeSeconds+1;UpdateGearNotice();
         Check(!gearNotice.gameObject.activeSelf,"notice expires");
         Friend(true);VerifyNarratedGame(Role.Le,"wantOpenMap",Mode.Map);
         Check(mode==Mode.Map,"map");

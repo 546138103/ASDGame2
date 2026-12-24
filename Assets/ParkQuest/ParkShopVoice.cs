@@ -26,8 +26,7 @@ public sealed partial class ParkQuest
     [InspectorName("方舟文本模型")] public string dialogueModel="doubao-seed-2-1-lite-260915";
     [InspectorName("开始说话音量 (RMS)"),Tooltip("最低音量门槛，环境底噪偏高时自动上调。"),Range(.001f,.08f)] public float voiceThreshold=.012f;
     [InspectorName("停顿断句时长（秒）"),Range(.3f,2)] public float voiceSilence=.8f;
-    [InspectorName("人物提示词与游戏规则")] public ParkShopDialogue.Prompts prompts=new();
-    [InspectorName("讲解等待上限（秒）"),Range(1,10)] public float ruleTimeout=4;
+    const float RuleTimeoutSeconds=4f;
     ParkVoiceSession call;
     DoubaoSpeech provider;
     AudioSource streamOutput;
@@ -102,14 +101,14 @@ public sealed partial class ParkQuest
         {
             FinishAction(true);
             taskNarration=session;
-            string line=prompts.Instruction(reply);
+            string line=ParkShopDialogue.Prompts.Instruction(reply);
             if(string.IsNullOrWhiteSpace(line))
             {
                 StopNarration();
                 PlayLocalRules();
                 return;
             }
-            narrationDeadline=Time.realtimeSinceStartup+Mathf.Max(1f,ruleTimeout);
+            narrationDeadline=Time.realtimeSinceStartup+RuleTimeoutSeconds;
             session.Speak(line.Trim(),SpeakerVoice(reply.speaker));
         }
         catch{session.Dispose();throw;}
@@ -228,7 +227,7 @@ public sealed partial class ParkQuest
             crying=Crying,comfortCount=rounds,comfortGoal=ComfortGoal
         };
         call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
-        return ParkShopDialogue.Request(dialogueModel,state,call.History,text,prompts);
+        return ParkShopDialogue.Request(dialogueModel,state,call.History,text);
     }
 
     sealed class InvalidNpcReply : Exception {}
