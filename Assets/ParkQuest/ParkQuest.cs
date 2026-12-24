@@ -49,7 +49,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     [Header("商人 · 标签与交互")]
     [InspectorName("探险家哥哥")] public Merchant shopMerchant=new();
     [InspectorName("蟋蟀商人")] public Merchant traderMerchant=new();
-    [InspectorName("始终显示的凉亭")] public Transform merchantGazebo;
+    [InspectorName("始终显示的凉亭'已经移除'")] public Transform merchantGazebo;
     [InspectorName("在 Scene 中显示商人交互范围")] public bool showMerchantZones=true;
     public Vector2 ShopPoint => shopMerchant.Position(shop);
     public Vector2 TraderPoint => traderMerchant.Position(trader);
@@ -143,7 +143,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         // 只有两个矩形都命中时，才按到 NPC 的距离决定优先级。
         return (p-traderArea.center).sqrMagnitude<(p-shopArea.center).sqrMagnitude?traderMerchant:shopMerchant;
     }
-    string Mission => !equipped ? (!offer ? "到凉亭和探险家哥哥聊一聊" : coins<price?"去彩棚找蟋蟀商人":"回凉亭购买装备")
+    string Mission => !equipped ? (!offer ? "和探险家哥哥聊一聊" : coins<price?"去找蟋蟀商人":"回去购买装备")
         : broken?"探测仪坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
         : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测仪的声音";
 
@@ -325,6 +325,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(clip!=null) Speak(clip);
     }
 
+    //这些是按钮点击会出现的固定对话内容
     void Shop()
     {
         if(equipped){Say("探险家哥哥","寻宝图和探测仪都在背包里。祝你们寻宝顺利！","谢谢",Walk);return;}
@@ -380,7 +381,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             },"等一下",Walk);
             return;
         }
-        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?"我们一起看看寻宝图，找找附近的标志吧！":offer?"彩棚就在凉亭后面，沿着旁边的草地走吧。":"凉亭就在前面，我们先问问探险家哥哥吧。","一起走",Walk);
+        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?"我们一起看看寻宝图，找找附近的标志吧！":offer?"好像就在前面，沿着道路走吧。":"就在前面，我们先问问探险家哥哥吧。","一起走",Walk);
     }
 
     // The second coordinate is world Z. Both Scene gizmos and gameplay use these bounds.
