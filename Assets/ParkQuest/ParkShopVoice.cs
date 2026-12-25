@@ -261,7 +261,7 @@ public sealed partial class ParkQuest
         var state=new {
             current=activeRole.ToString(),nearby=NearbyRole.ToString(),
             coins,price,missing=equipped?0:Mathf.Max(0,price-coins),equipped,
-            pendingPurchase=confirmingPurchase,lastCatch,broken,atStone=AtStone,askedLe,askedMei
+            pendingPurchase=confirmingPurchase,lastCatch,broken,insideSignal=InsideSignal,atStone=AtStone,askedLe,askedMei
         };
         call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
         return ParkShopDialogue.Request(dialogueModel,state,call.History,text);
@@ -432,6 +432,7 @@ internal sealed class ParkVoiceSession : IDisposable
     Task<JObject> asr,chat;
     Task<float[]> tts;
     string heard,line;
+    internal string CurrentSpeech=>heard;
     ParkReply pending;
     internal string Caption {get;private set;}="";
     internal bool ConversationVisible {get;private set;}

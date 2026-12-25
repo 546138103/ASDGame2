@@ -3,12 +3,12 @@ using Role=ParkShopDialogue.Role;
 
 public sealed partial class ParkQuest
 {
-    enum AfterReply { None, Walk, Hunt, Map, Repair, Lift }
+    enum AfterReply { None, Walk, Hunt, Map, Repair }
     AfterReply afterReply;
     bool confirmingPurchase;
     bool Crying=>InComfort && rounds<ComfortGoal;
     bool AtStone=>lit && repaired && Distance<=hitRadius;
-    bool NeedsTeam=>heavy && AtStone;
+    bool InsideSignal=>equipped && Distance<=signalRadius;
 
     void QueueAction(AfterReply action)
     {
@@ -26,11 +26,15 @@ public sealed partial class ParkQuest
             confirmingPurchase && !equipped && coins>=price && !r.expressMoneyShortage;
         if(r.wantBuyEquipment)return r.speaker==Role.Explorer && !equipped;
         if(r.wantCatchCricket)return r.speaker==Role.Trader;
-        if(r.wantOpenMap)return r.speaker==Role.Le && equipped;
+        if(r.wantOpenMap)return r.speaker==Role.Le && equipped && !InsideSignal;
         if(r.wantRepair)return r.speaker==Role.Le && broken;
         if(r.wantMoveStone)return (r.speaker is Role.Le or Role.Mei) && AtStone;
         return true;
     }
+
+    // 只在模型已确认是搬石邀请后，区分单人点名和并列点名。
+    static bool CalledBoth(string speech)=>!string.IsNullOrWhiteSpace(speech) &&
+        System.Text.RegularExpressions.Regex.IsMatch(speech,@"^\s*(小乐[，,、。！!和跟与\s]*小美|小美[，,、。！!和跟与\s]*小乐)");
 
     void ApplyReply(ParkReply r)
     {
@@ -73,9 +77,10 @@ public sealed partial class ParkQuest
         else if(r.wantRepair)QueueAction(AfterReply.Repair);
         else if(r.wantMoveStone)
         {
-            heavy=true;
-            if(activeRole==Role.Le)askedLe=true;else askedMei=true;
-            QueueAction(AfterReply.Lift);
+            bool both=CalledBoth(call?.CurrentSpeech);
+            if(both || activeRole==Role.Le)InviteHelper(true);
+            if(both || activeRole==Role.Mei)InviteHelper(false);
+            QueueAction(AfterReply.Walk);
         }
     }
 
@@ -96,9 +101,6 @@ public sealed partial class ParkQuest
             case AfterReply.Hunt:Begin(Mode.Hunt,narrated);break;
             case AfterReply.Map:nextMap=sinceGear+mapEvery;Begin(Mode.Map,narrated);break;
             case AfterReply.Repair:Begin(Mode.Fix,narrated);break;
-            case AfterReply.Lift:
-                if(askedLe && askedMei && NeedsTeam)StartCoroutine(Reveal());
-                break;
         }
     }
 }

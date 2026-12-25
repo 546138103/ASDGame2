@@ -60,7 +60,7 @@ public sealed partial class ParkQuest
         UI.Bind("mic",ToggleMic);
         UI.Bind("yes",()=>Choose(0));UI.Bind("no",()=>Choose(1));
         UI.Bind("le",()=>Friend(true));UI.Bind("mei",()=>Friend(false));
-        UI.Bind("open",()=>Begin(Mode.Map));UI.Bind("interact",Interact);
+        UI.Bind("open",()=>Begin(Mode.Map));UI.Bind("interact",()=>{if(!AtStone)Interact();});
         UI.Bind("camera",SwitchHands);UI.Bind("exit",()=>{if(Playing)LeaveTask();});
         UI.Bind("restart",()=>SceneManager.LoadScene(SceneManager.GetActiveScene().path));
         UI.Show("sample",false);
@@ -91,7 +91,12 @@ public sealed partial class ParkQuest
         bool note=!calibrating && Time.time<toastUntil && !string.IsNullOrEmpty(toast);
         UI.Show("tip",note && mode==Mode.Talk);UI.Show("hint",note && mode==Mode.Fix);
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
-        if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
+        if(mode==Mode.Reveal)
+        {
+            UI.Show("notice",finaleStep==FinaleStep.WaitOpen);
+            if(finaleStep==FinaleStep.WaitOpen)UI.Label("notice","石头搬开啦！    按 E 打开宝箱");
+        }
+        else if(note)UI.Label(mode==Mode.Talk?"tip":mode==Mode.Fix?"hint":"notice",toast);
         if(introShowing)UI.Show("mic",false);
         UI.Label("mic",call!=null?(call.Connected?(listening?"关闭语音 V":ParkShopDialogue.Name(activeRole)+"  V"):"连接中 V"):armed?"关闭语音 V":"角色语音 V");
         DisplayRewards();
@@ -185,8 +190,8 @@ public sealed partial class ParkQuest
             if(showRoute)UI.Label("route",name+"   /   "+compass[ViewDirection(destination)]);
         }
         UI.Show("interact",lit || nearbyMerchant!=null);
-        UI.Label("interact",lit?"E   搬开石头":armed?(activeRole==NearbyRole?"直接说话    E  互动":"E  找"+ParkShopDialogue.Name(NearbyRole)):"V  开启语音    E  互动");
-        UI.Show("open",equipped);UI.Show("progress",!equipped && (met || offer));
+        UI.Label("interact",lit?StoneAction:armed?(activeRole==NearbyRole?"直接说话    E  互动":"E  找"+ParkShopDialogue.Name(NearbyRole)):"V  开启语音    E  互动");
+        UI.Show("open",equipped && !InsideSignal);UI.Show("progress",!equipped && (met || offer));
         UI.Label("progress",$"装备进度     {Mathf.Min(coins,price)}  /  {price}  枚寻宝币");
     }
     void DisplayTask()

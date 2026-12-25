@@ -1,5 +1,4 @@
 using Unity.Cinemachine;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -29,7 +28,7 @@ public sealed partial class ParkQuest
     float stride;
     ParkEntrance entrance;
     Vector3 movement;
-    class Actor
+    partial class Actor
     {
         public Transform root,head,hips;
         public Transform[] arms=new Transform[2], legs=new Transform[2];
@@ -45,6 +44,7 @@ public sealed partial class ParkQuest
             head=Bone("Head");hips=Bone("Hips");
             if(!head || !hips)return;
             rest=hips.localPosition;nod=head.localRotation;
+            PrepareJoints(Bone);
             height=head.position.y-root.position.y+.35f;
             for(int i=0;i<2;i++)
             {
@@ -57,9 +57,10 @@ public sealed partial class ParkQuest
                 shoulders[i]=arm.localRotation;thighs[i]=leg.localRotation;
             }
         }
-        public void Pose(float walk,bool sad,bool lift)
+        public void Pose(float walk,bool sad)
         {
             if(!head||!hips)return;
+            ResetJoints();
             head.localRotation=sad?nod*Quaternion.Euler(21+4*Mathf.Sin(Time.time*10),0,8):nod;
             hips.localPosition=rest+hips.parent.InverseTransformVector(Vector3.up*(.043f*Mathf.Abs(walk)));
             for(int i=0;i<2;i++)
@@ -67,7 +68,7 @@ public sealed partial class ParkQuest
                 var arm=arms[i];var leg=legs[i];
                 float a=(i==0?1:-1)*walk;
                 var axis=arm.parent.InverseTransformDirection(root.right);
-                arm.localRotation=Quaternion.AngleAxis(lift?-115:sad?-58:24*a,axis)*shoulders[i];
+                arm.localRotation=Quaternion.AngleAxis(sad?-58:24*a,axis)*shoulders[i];
                 leg.localRotation=Quaternion.AngleAxis(-26*a,leg.parent.InverseTransformDirection(root.right))*thighs[i];
             }
         }
@@ -87,6 +88,7 @@ public sealed partial class ParkQuest
         PrepareObstacles();
         entrance=new ParkEntrance(transform);
         stone=Prop("Stone");chest=Prop("Chest");
+        PrepareChest();
         chest.gameObject.SetActive(false);
     }
 
@@ -106,6 +108,11 @@ public sealed partial class ParkQuest
         {
             if(r.transform.IsChildOf(player))continue;
             var b=r.bounds;
+            if(r.name.StartsWith("SM_Env_Grass_Tuft") && b.SqrDistance(World(treasure,.18f))<.09f)
+            {
+                // 仅在运行时压低箱子下方的草，避免草叶从箱盖里穿出。
+                r.transform.localScale=Vector3.Scale(r.transform.localScale,new Vector3(.22f,.22f,.22f));
+            }
             if(b.max.y<.55f || b.min.y>5) continue;
             string n=r.name;
             // The roof and the floor supporting the merchant are a single mesh.
@@ -186,7 +193,7 @@ public sealed partial class ParkQuest
     readonly List<Renderer> hiddenBody=new();
     float eyeYaw,eyePitch,walkBlend;
     bool cursorFree,lookCaptured,skipLookDelta;
-    bool InFirstPerson => eyes && eyes.enabled;
+    bool InFirstPerson => eyes && eyes.enabled && finaleStep==FinaleStep.None;
     float ViewYaw => InFirstPerson ? eyeYaw : cameraTarget.eulerAngles.y;
 
     void PrepareFirstPerson()
@@ -361,8 +368,10 @@ public sealed partial class ParkQuest
             else if(!InFirstPerson)player.rotation=Quaternion.RotateTowards(player.rotation,heading,idleTurnSpeed*dt);
         }
 
+        CheckSignalExit();
         for(int i=1;i<3;i++)
         {
+            if(Helping(i))continue;
             var a=party[i].root;
             Vector3 offset=cameraTarget.rotation*new Vector3(i==1?.76f:-.76f,0,.54f);
             var goal=player.position+offset;
@@ -385,7 +394,7 @@ public sealed partial class ParkQuest
         if(party==null || MenuOpen)return;
         bool finale=mode==Mode.Reveal || mode==Mode.Win;
         if(poseCamera!=null && mode!=Mode.Walk && !CanWalkAway)StopPoseCapture(false);
-        SetEyeView((poseActive || firstPerson) && !finale);
+        if(!finale)SetEyeView(poseActive || firstPerson);
         CaptureLook(!poseActive && InFirstPerson && mode==Mode.Walk && !cursorFree && Application.isFocused);
         if(mode!=Mode.Walk || Calibrating || listening)
         {
@@ -394,21 +403,26 @@ public sealed partial class ParkQuest
             System.Array.Clear(walking,0,walking.Length);
         }
         if(InFirstPerson)UpdateEyes();
+        if(!finale)MoveHelpers(Time.deltaTime);
         if(!walking[0])idleTime+=Time.deltaTime;
         // The anchor is independent of all three character transforms, so idle
         // turns never spin the follow camera back around the squad.
-        cameraTarget.position=finale ? World(treasure,.85f) : player.position+Vector3.up*cameraTargetHeight;
-        if(finale)cameraTarget.rotation=Quaternion.identity;
+        if(finale)FrameTreasure();
+        else cameraTarget.position=player.position+Vector3.up*cameraTargetHeight;
         for(int i=0;i<party.Length;i++)
         {
-            bool walk=mode==Mode.Walk && walking[i];
-            party[i].Pose(walk?Mathf.Sin(stride+i*.65f):0,i==2 && Crying,finale);
+            bool walk=(mode==Mode.Walk || Helping(i)) && walking[i];
+            float cycle=Helping(i)?Time.time*15f:stride;
+            party[i].Pose(walk?Mathf.Sin(cycle+i*.65f):0,i==2 && Crying);
+            if(finale)PoseFinale(i);
+            else if(Helping(i) && !walking[i])party[i].Effort(.28f,.57f);
         }
     }
 
     void OnEnable()=>CinemachineCore.CameraUpdatedEvent.AddListener(AfterCameraUpdate);
     void OnDisable()
     {
+        RestoreShot();
         entrance?.Hide();
         StopVoice();
         hands.Dispose();
@@ -427,11 +441,11 @@ public sealed partial class ParkQuest
         if(equipped || MenuOpen || mode!=Mode.Walk || listening || Calibrating)entrance?.Hide();
         else entrance?.Draw(Pos,view.transform,InFirstPerson);
         if(MenuOpen || InFirstPerson)return;
-        if(!walking[0] && idleTime>=idleTurnDelay)
+        if(mode!=Mode.Reveal && mode!=Mode.Win && !walking[0] && idleTime>=idleTurnDelay)
         {
             for(int i=0;i<party.Length;i++)
             {
-                if(walking[i])continue;
+                if(walking[i] || Helping(i))continue;
                 var a=party[i].root;
                 var toView=view.transform.position-a.position;
                 toView.y=0;
@@ -450,25 +464,5 @@ public sealed partial class ParkQuest
             }
             r.forceRenderingOff=hidden;
         }
-    }
-
-    IEnumerator Reveal()
-    {
-        mode=Mode.Reveal;
-        for(int i=0;i<3;i++)
-        {
-            party[i].root.position=World(treasure+new Vector2(i==0?0:i==1?1.25f:-1.25f,1.1f));
-            party[i].root.rotation=Quaternion.Euler(0,180,0);
-        }
-        chest.gameObject.SetActive(true);
-        for(float t=0;t<1;t+=Time.deltaTime*.62f)
-        {
-            stone.position=World(treasure)+Vector3.up*(Mathf.Sin(t*Mathf.PI)*2.2f)+Vector3.right*(t*t*4);
-            stone.Rotate(0,0,-170*Time.deltaTime,Space.World);
-            chest.localScale=Vector3.one*Mathf.SmoothStep(.15f,1,t*1.4f);
-            yield return null;
-        }
-        stone.gameObject.SetActive(false);chest.localScale=Vector3.one;
-        fx.PlayOneShot(ding);Speak("end");mode=Mode.Win;
     }
 }

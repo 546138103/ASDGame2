@@ -144,7 +144,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         return (p-traderArea.center).sqrMagnitude<(p-shopArea.center).sqrMagnitude?traderMerchant:shopMerchant;
     }
     string Mission => !equipped ? (!offer ? "和探险家哥哥聊一聊" : coins<price?"去找蟋蟀商人":"回去购买装备")
-        : broken?"探测仪坏了，找小乐帮忙":lit ? !heavy?"试着搬开石头":askedLe?"邀请小美一起搬":askedMei?"邀请小乐一起搬":"邀请两位伙伴一起搬"
+        : broken?"探测仪坏了，找小乐帮忙":lit ? StoneMission
         : Distance<signalRadius?"好像越来越近了":"沿小路探索，听听探测仪的声音";
 
     void Start()
@@ -370,18 +370,17 @@ public sealed partial class ParkQuest : MonoBehaviour
             Say(name,$"探测仪坏了，我可以修理！帮我把形状和大小都对的螺丝放进孔里，装好 {required} 颗就行。","一起修",()=>Begin(Mode.Fix),"等一等",Walk,"repair");
             return;
         }
-        if(lit && heavy)
+        if(AtStone)
         {
-            if(isLe?askedLe:askedMei) {Say(name,"我已经准备好啦！再叫上另一位伙伴吧。","好",Walk);return;}
+            if(isLe?askedLe:askedMei){Note(StoneMission);return;}
             Say(name,"我在这里！需要我做什么？","一起搬石头",()=>
             {
-                if(isLe) askedLe=true; else askedMei=true;
-                if(askedLe && askedMei && repaired && Distance<=hitRadius) StartCoroutine(Reveal());
-                else Say(name,"好，我来帮你！我们再请另一位伙伴来吧。","好呀",Walk);
+                InviteHelper(isLe);
+                Walk();
             },"等一下",Walk);
             return;
         }
-        Say(name,broken?"小乐很会修东西，叫他来看看吧！":lit?"这块石头下好像藏着什么。":equipped?"我们一起看看寻宝图，找找附近的标志吧！":offer?"好像就在前面，沿着道路走吧。":"就在前面，我们先问问探险家哥哥吧。","一起走",Walk);
+        Say(name,broken?"小乐很会修东西，叫他来看看吧！":InsideSignal?"听，探测仪有声音了！我们跟着声音找找吧。":equipped?"我们一起看看寻宝图，找找附近的标志吧！":offer?"好像就在前面，沿着道路走吧。":"就在前面，我们先问问探险家哥哥吧。","一起走",Walk);
     }
 
     // The second coordinate is world Z. Both Scene gizmos and gameplay use these bounds.
@@ -395,7 +394,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     bool TryCompanionZone()
     {
-        if(!equipped || mode!=Mode.Walk)return false;
+        if(!equipped || InsideSignal || mode!=Mode.Walk)return false;
         if(!leMapTriggered && LeMapZone.Contains(Pos))
         {
             leMapTriggered=true;
@@ -417,6 +416,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     bool InComfort=>inComfort && mode==Mode.Talk;
     void Comfort(bool debug=false)
     {
+        if(InsideSignal)return;
         if(!debug)
         {
             comforts++;
@@ -463,11 +463,8 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Interact()
     {
-        if(lit)
-        {
-            heavy=true;
-            Thought(StoneThought);
-        }
+        if(mode!=Mode.Walk)return;
+        if(AtStone)StoneInteract();
         else
         {
             var nearbyMerchant=NearbyMerchant;
@@ -498,6 +495,7 @@ public sealed partial class ParkQuest : MonoBehaviour
             if(poseCamera!=null)StopPoseCapture(false);
             return;
         }
+        if(mode==Mode.Reveal){AdvanceFinale(Time.deltaTime,Input.GetKeyDown(KeyCode.E));return;}
         TickThought(Time.unscaledDeltaTime,introShowing && (MoveRequested() || Input.GetKeyDown(KeyCode.V) ||
             Input.GetKeyDown(KeyCode.F3) || Input.GetKeyDown(KeyCode.E)));
         if(introShowing)
@@ -523,14 +521,14 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(started && mode!=Mode.Win && mode!=Mode.Reveal)
         {
             elapsed+=Time.deltaTime;
-            if(equipped && mode==Mode.Walk && !listening)sinceGear+=Time.deltaTime;
+            if(equipped && !InsideSignal && mode==Mode.Walk && !listening)sinceGear+=Time.deltaTime;
         }
         if(listening)
         {
             if(Input.GetKeyDown(KeyCode.Escape)){ToggleMic();return;}
             if(Input.GetKeyDown(KeyCode.E))
             {
-                if(AtStone && CanWalkAway && afterReply==AfterReply.None)
+                if(AtStone && CanWalkAway && (afterReply==AfterReply.None || afterReply==AfterReply.Walk))
                 {
                     WalkAway();
                     Interact();
@@ -558,19 +556,19 @@ public sealed partial class ParkQuest : MonoBehaviour
         if(Playing){ PlayFrame();return; }
         if(mode!=Mode.Walk) return;
         if(Input.GetKeyDown(KeyCode.C))TogglePerspective();
-        bool allowEvents=Time.unscaledTime>=resumeEventsAt && thought==null && !lit;
+        bool allowEvents=Time.unscaledTime>=resumeEventsAt && thought==null && !lit && !InsideSignal;
         if(equipped && allowEvents)
         {
             if(comforts<2 && sinceGear>=(comforts==0?firstComfort:secondComfort)){Comfort();return;}
             if(sinceGear>=nextMap)
             {
                 nextMap=sinceGear+mapEvery;
-                if(Distance>signalRadius){Begin(Mode.Map);return;}
+                Begin(Mode.Map);return;
             }
         }
         if(Input.GetKeyDown(KeyCode.Alpha1)){Friend(true);return;}
         if(Input.GetKeyDown(KeyCode.Alpha2)){Friend(false);return;}
-        if(Input.GetKeyDown(KeyCode.M) && equipped){Begin(Mode.Map);return;}
+        if(Input.GetKeyDown(KeyCode.M) && equipped && !InsideSignal){Begin(Mode.Map);return;}
         if(Input.GetKeyDown(KeyCode.E)){Interact();return;}
         if(Input.GetKeyDown(KeyCode.F1)){Help();return;}
         MoveTeam();
@@ -622,6 +620,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         StopVoice();
         if(ping)Destroy(ping);
         if(ding)Destroy(ding);
+        treasureEffects?.Dispose();
         ReleaseArt();
     }
 }

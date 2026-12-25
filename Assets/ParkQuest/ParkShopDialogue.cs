@@ -20,10 +20,10 @@ public sealed class ParkReply
         [nameof(confirmPurchase)]="仅 Explorer，state.pendingPurchase=true、有足够的币、未装备且孩子明确同意上一轮交易。不能同轮发起购买又确认。",
         [nameof(expressMoneyShortage)]="仅 Explorer，孩子说钱不够或询问怎么赚钱，不能仅凭余额低推断。",
         [nameof(wantCatchCricket)]="仅 Trader，明确想捉蟋蟀、要求再来一次或接受捉蟋蟀邀请。只问玩法、奖励或拒绝时为 false。",
-        [nameof(wantOpenMap)]="仅 Le，已有装备且孩子请你打开地图或确定当前位置。仅闲聊和询问地图用途时为 false。",
+        [nameof(wantOpenMap)]="仅 Le，已有装备、state.insideSignal=false 且孩子请你打开地图或确定当前位置。仅闲聊和询问地图用途时为 false。",
         [nameof(wantRepair)]="仅 Le，state.broken=true 且孩子请你修理探测仪或同意一起修。",
         [nameof(isComfort)]="普通对话固定为 false。",
-        [nameof(wantMoveStone)]="仅 Le 或 Mei，state.atStone=true 且被邀请一起搬、推或抬石头。只代表自己答应。",
+        [nameof(wantMoveStone)]="仅 Le 或 Mei，state.atStone=true 且被邀请一起搬、推或抬石头。只代表自己答应。若同时直接邀请小乐和小美，选先被喊到的人回复。答应时说来帮忙，不说石头已经搬开。",
         [nameof(endConversation)]="孩子明确告别、聊完或要走才为 true。感谢、拒绝一次购买、谈论别人告别不算。"
     };
 
@@ -117,7 +117,9 @@ public static class ParkShopDialogue
             const string guard="台词必须与字段一致。没有对应的游戏请求或对应布尔值为 false 时，不得说游戏已经打开、即将开始或让孩子操作屏幕。普通邀玩只闲聊。例如‘小乐，我们一起玩吧’只回应‘好呀，你想玩什么呢？’，不自行指定游戏。";
             var games=new System.Collections.Generic.List<string>();
             if((string)state["nearby"]=="Trader")games.Add("仅 Trader 可开启捉蟋蟀。用手抓住蟋蟀，放入右下角口袋。");
-            if((bool?)state["equipped"]==true)games.Add("仅 Le 可开启地图定位。抓握选择自己所在的位置。");
+            if((bool?)state["insideSignal"]==true)
+                games.Add("探测仪信号范围内不打开地图。问起地图时提示先听探测仪。石头旁收到邀请就赶去帮忙，等两人就位后由孩子按 E 合力搬。");
+            else if((bool?)state["equipped"]==true)games.Add("仅 Le 可开启地图定位。抓握选择自己所在的位置。");
             if((bool?)state["broken"]==true)games.Add("仅 Le 可开启修理。按大小和形状把上方的螺丝放进下方螺孔。");
             return guard+(games.Count==0?"本轮没有可启动的小游戏。":
                 "只问玩法时解释规则，不启动游戏。确认参加后由 Unity 播放讲解。当前可用的游戏如下。\n"+string.Join("\n",games));

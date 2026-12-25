@@ -26,7 +26,7 @@ public sealed partial class ParkQuest
             cheatMenu.close.onClick.AddListener(CloseCheatMenu);
             cheatMenu.comfortMei.onClick.AddListener(TriggerDebugComfort);
         }
-        cheatMenu.comfortMei.interactable=mode!=Mode.Win && mode!=Mode.Reveal;
+        cheatMenu.comfortMei.interactable=!InsideSignal && mode!=Mode.Win && mode!=Mode.Reveal;
         cheatMenu.transform.SetAsLastSibling();
         cheatMenu.balance.text=coins.ToString();
         cheatMenu.gameObject.SetActive(true);
@@ -43,7 +43,7 @@ public sealed partial class ParkQuest
 
     void TriggerDebugComfort()
     {
-        if(!MenuOpen || !enableCheatMenu || mode==Mode.Win || mode==Mode.Reveal)return;
+        if(!MenuOpen || !enableCheatMenu || InsideSignal || mode==Mode.Win || mode==Mode.Reveal)return;
         CloseCheatMenu();
         if(mode==Mode.Hunt)LeaveTask();
         if(!started)started=true;

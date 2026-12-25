@@ -49,6 +49,7 @@ public sealed partial class ParkQuest
 
     void Begin(Mode game,bool narrated=false)
     {
+        if(game==Mode.Map && InsideSignal)return;
         ClearThought();
         StopVoice();
         StopMapAudio();

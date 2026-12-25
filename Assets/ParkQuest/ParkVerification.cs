@@ -27,9 +27,11 @@ public sealed partial class ParkQuest
         player.position=World(exit+Vector2.up*.1f);
         MoveInDirection(Vector2.down,.16f);
         Check(Vector2.Distance(Pos,exit)<.001f && thought==null && mode==Mode.Walk,"no instant boundary thought");
-        double t=Time.unscaledTimeAsDouble;
+        // 从零开始模拟时钟，避免实际帧时间的小数误差改变恰好两秒的断言。
+        entrance.Hide();
+        const double t=0;
         bool Near(float gap,double seconds)=>entrance.Approach(exit+Vector2.up*gap,Vector2.zero,t+seconds,.75f,2);
-        Check(!Near(.5f,1.99) && Near(.5f,2) && !Near(.5f,6),"stationary boundary once");
+        Check(!Near(1,0) && !Near(.5f,0) && !Near(.5f,1.99) && Near(.5f,2) && !Near(.5f,6),"stationary boundary once");
         Check(!Near(1,7) && !Near(.3f,8) && !Near(1,9) && !Near(.3f,10),"leave resets reminder");
         entrance.Hide();
         Check(!Near(.3f,12) && Near(.3f,14),"interrupted boundary attempt");
@@ -101,12 +103,35 @@ public sealed partial class ParkQuest
         Check(!broken && repaired,"fixed");Yes();
         player.position=World(treasure+Vector2.up*Mathf.Lerp(StoneClearance,hitRadius,.5f));
         Sense();Check(lit,"steady");
-        Interact();Check(thought==StoneThought && mode==Mode.Walk,"stone thought");
+        Check(InsideSignal && !TryCompanionZone(),"no companion task near treasure");
+        Begin(Mode.Map);Comfort();
+        Check(mode==Mode.Walk && !Crying,"signal blocks map and comfort");
+        Interact();Check(mode==Mode.Reveal && finaleStep==FinaleStep.TryAlone,"solo effort");
+        AdvanceFinale(1.7f,false);
+        Check(thought==StoneThought && mode==Mode.Walk,"stone thought");
         Friend(true);Check(thought==null && CanWalkAway,"interrupt thought");WalkAway();
         Check(mode==Mode.Walk && !askedLe,"movement closes dialogue");
         Friend(true);Yes();Check(askedLe && !askedMei && mode!=Mode.Reveal,"one friend");
-        Yes();Friend(false);Yes();
-        Check(mode==Mode.Reveal,"collaboration");
+        Interact();Check(mode==Mode.Walk,"cannot lift with one friend");
+        Friend(false);Yes();
+        Interact();Check(mode==Mode.Walk && ReadyCount<2,"invitations alone cannot lift");
+        for(int i=0;i<1800 && ReadyCount<2;i++)MoveHelpers(.02f);
+        Check(ReadyCount==2 && mode==Mode.Walk,"wait for explicit lift");
+        player.position=World(treasure+Vector2.up*(signalRadius+.1f));
+        MoveInDirection(Vector2.zero,.05f);
+        Check(!askedLe && !askedMei && !heavy && walking[1] && walking[2],"resume following outside signal");
+        player.position=World(treasure+Vector2.up*hitRadius*.97f);Sense();
+        Friend(false);Yes();Friend(true);Yes();
+        for(int i=0;i<200 && ReadyCount<2;i++)MoveHelpers(.02f);
+        Interact();
+        Check(mode==Mode.Reveal && finaleStep==FinaleStep.LineUp,"collaboration");
+        for(int i=0;i<350 && finaleStep!=FinaleStep.WaitOpen;i++)AdvanceFinale(.02f,false);
+        AdvanceFinale(5,false);
+        Check(finaleStep==FinaleStep.WaitOpen && chest.gameObject.activeSelf &&
+            Quaternion.Angle(hinge.localRotation,Quaternion.identity)<.01f,"wait for chest key");
+        AdvanceFinale(.01f,true);
+        for(int i=0;i<180 && mode!=Mode.Win;i++)AdvanceFinale(.02f,false);
+        Check(mode==Mode.Win && Quaternion.Angle(hinge.localRotation,Quaternion.identity)>90,"open, cheer, win");
         Debug.Log("[Park] PASS purchase, repeat, map, comfort, fault, repair, treasure");
     }
 
@@ -468,11 +493,15 @@ public sealed partial class ParkQuest
         broken=true;Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix);
         Check(mode==Mode.Fix && RuleClip(),"repair fallback");Walk();
         Friend(true);VerifyNarratedGame(Role.Le,"wantRepair",Mode.Fix,true);Walk();
-        broken=false;lit=heavy=repaired=true;
+        broken=false;lit=repaired=true;
         player.position=World(treasure+Vector2.up*hitRadius*.9f);
         Friend(true);Turn(Role.Le,"wantMoveStone");FinishAction();
         Friend(false);Turn(Role.Mei,"wantMoveStone");
-        Check(askedLe && askedMei && NeedsTeam,"team");
+        FinishAction();
+        Check(askedLe && askedMei && AtStone && mode==Mode.Walk,"spoken invitations wait for player");
+        activeRole=CurrentRole;
+        Check(!Allowed(Example(Role.Le,"wantOpenMap")),"no voice map during signal");
+        Check(CalledBoth("小乐、小美，帮我搬石头！") && !CalledBoth("小美，帮我叫小乐"),"joint invitation");
         StopVoice();
     }
 }
