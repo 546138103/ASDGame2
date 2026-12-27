@@ -47,6 +47,14 @@ public sealed partial class ParkQuest
         answerTime=Mathf.Max(answerTime,Time.unscaledTime+duration);
     }
 
+    // F2 复用正常修理流程，但练习和重试均不改变主线探测仪状态。
+    bool repairPractice;
+    void BeginRepairPractice()
+    {
+        Begin(Mode.Fix);
+        repairPractice=true;
+    }
+
     void Begin(Mode game,bool narrated=false)
     {
         if(game==Mode.Map && InsideSignal)return;
@@ -54,6 +62,7 @@ public sealed partial class ParkQuest
         StopVoice();
         StopMapAudio();
         mode=game;
+        repairPractice=false;
         mapFeedbackPending=false;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
         toastUntil=0;
@@ -189,6 +198,11 @@ public sealed partial class ParkQuest
             ScorePlacement();
             if(score>=required)
             {
+                if(repairPractice)
+                {
+                    Say("小乐","螺丝都装好啦！还想再练一次吗？","再来一次",BeginRepairPractice,"回公园",Walk);
+                    return;
+                }
                 broken=false;repaired=true;
                 Say("小乐","探测仪修好啦！走近石头，等指示灯一直亮着再搬。","去看看",Walk,null,null,"fixed");
             }
@@ -206,6 +220,8 @@ public sealed partial class ParkQuest
             Say("蟋蟀商人",Result(),"再来一次",()=>Begin(Mode.Hunt),"回公园",Walk);
             refreshCoinDialog=()=>speech=Result();
         }
+        else if(mode==Mode.Fix && repairPractice)
+            Say("小乐",$"这次装好了 {score} / {required} 颗螺丝。","再来一次",BeginRepairPractice,"回公园",Walk);
         else if(mode==Mode.Fix)
             Say("小乐",$"装好了 {score} / {required} 颗。我们还可以一起再试一次。","再来一次",()=>Begin(Mode.Fix),"稍后再修",Walk);
         else Walk();
