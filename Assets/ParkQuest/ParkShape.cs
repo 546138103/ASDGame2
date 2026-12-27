@@ -5,7 +5,7 @@ using UnityEngine.UI;
 [RequireComponent(typeof(CanvasRenderer))]
 public sealed class ParkShape : MaskableGraphic
 {
-    public enum Kind { Panel, Grass, Screw, Socket, Hand, Pose, TreasureMap, Detector }
+    public enum Kind { Panel, Grass, Screw, Socket, Hand, Pose, TreasureMap, Detector, ToolTray, ToolCell, SocketBase }
     public Kind kind;
     [Min(0)] public float radius=16;
     [Range(0,8)] public int specimen;
@@ -13,7 +13,14 @@ public sealed class ParkShape : MaskableGraphic
     public Color accent=new Color32(255,205,88,255);
     readonly Vector2[] joints=new Vector2[21];
     static readonly int[] links={0,1,1,2,2,3,3,4,0,5,5,6,6,7,7,8,5,9,9,10,10,11,11,12,9,13,13,14,14,15,15,16,13,17,17,18,18,19,19,20,0,17};
-    bool closed;
+    bool closed,highlight,empty;
+    public void SetToolState(bool lit,bool vacant=false)
+    {
+        if(highlight==lit && empty==vacant)return;
+        highlight=lit;
+        empty=vacant;
+        SetVerticesDirty();
+    }
     static readonly int[] bodyLinks={
         11,12, 11,13, 13,15, 12,14, 14,16, 15,17, 15,19, 17,19, 16,18, 16,20, 18,20,
         11,23, 12,24, 23,24, 23,25, 24,26, 25,27, 26,28, 27,29, 29,31, 27,31, 28,30, 30,32, 28,32
@@ -173,26 +180,151 @@ public sealed class ParkShape : MaskableGraphic
             }
             return;
         }
-        float scale=Mathf.Min(r.width,r.height)/80;
-        float d=(40+17*(specimen%3))*scale;
-        void Form(float diameter,Color c)
+        // 玩具工具箱：高光来自左上，底边较厚。零件和插孔共享同一个轮廓。
+        static Color32 Paint(int rgb)=>new((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
+        var navy=Paint(0x123E50);
+        var teal=Paint(0x088779);
+        var goldRim=Paint(0xFFC849);
+        var cream=Paint(0xFFF9E7);
+        if(kind==Kind.ToolTray)
         {
-            if(specimen<3)Dot(p,diameter,c);
-            else if(specimen<6)Panel(p,Vector2.one*diameter*.9f,0,c);
+            // 低对比度的电路引线延伸到工具盘两侧，交互区仍然仅限原有的 16 个格子。
+            for(int side=-1;side<=1;side+=2)
+            {
+                Vector2 Pin(float x,float y)=>p+new Vector2((r.width*.5f+x)*side,y);
+                var trace=new Color32(104,215,195,37);
+                void Wire(float y,float length,float rise,float end)
+                {
+                    var a=Pin(0,y);
+                    var b=Pin(length,y);
+                    var c=Pin(length+Mathf.Abs(rise),y+rise);
+                    var tip=Pin(end,y+rise);
+                    Line(a,b,4,trace);Line(b,c,4,trace);Line(c,tip,4,trace);
+                    Dot(tip,17,trace);Dot(tip,8,new Color32(23,63,67,255));
+                }
+                Wire(109,87,71,256);
+                Wire(78,104,49,196);
+                Wire(47,172,35,324);
+                Wire(-58,68,-52,246);
+                Wire(-89,51,-68,181);
+            }
+            Panel(p+Vector2.down*5,r.size+Vector2.one*37,32,navy);
+            Panel(p,r.size+Vector2.one*34,31,Paint(0x65DFCB));
+            Panel(p+Vector2.down*2,r.size+Vector2.one*27,27,teal);
+            Panel(p,r.size+Vector2.one*14,21,Paint(0x126366));
+            return;
+        }
+        if(kind==Kind.ToolCell)
+        {
+            var up=Vector2.up;
+            Panel(p-up*2,r.size,17,navy);
+            Panel(p,r.size,17,empty?Paint(0x379690):highlight?goldRim:Paint(0xD9CBA9));
+            Panel(p+up*2,r.size-new Vector2(1,5),16,empty?Paint(0x1E7774):highlight?goldRim:Color.white);
+            Panel(p+up,r.size-Vector2.one*(highlight?10:6),13,empty?Paint(0x34938B):highlight?Paint(0xFFF0AA):cream);
+            return;
+        }
+        if(kind==Kind.SocketBase)
+        {
+            float unit=Mathf.Min(r.width/248,r.height/108);
+            Vector2 At(float x,float y)=>p+new Vector2(x,y)*unit;
+            var bright=highlight?Paint(0x8EFF95):goldRim;
+            Panel(At(0,-2),r.size,32,navy);
+            Panel(p,r.size-Vector2.one*5*unit,30,highlight?teal:Paint(0xDB7726));
+            Panel(At(0,3),r.size-new Vector2(6,12)*unit,29,highlight?Paint(0xC9FFD8):Paint(0xFFF3A8));
+            Panel(At(0,1),r.size-new Vector2(11,17)*unit,26,bright);
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                // 两侧防滑握把、铆钉和朝向插孔的箭头。
+                Panel(At(sign*102,0),new Vector2(30,76)*unit,14*unit,navy);
+                Panel(At(sign*102,1),new Vector2(25,68)*unit,11*unit,teal);
+                for(int j=-1;j<=1;j++)
+                    Panel(At(sign*102,j*9),new Vector2(15,4)*unit,2*unit,Paint(0x66DECA));
+                for(int j=-1;j<=1;j+=2)
+                {
+                    Dot(At(sign*102,j*24),8*unit,navy);
+                    Dot(At(sign*102,j*24+1),5*unit,cream);
+                    var a=At(sign*74,j*10);
+                    var b=At(sign*64,0);
+                    Line(a,b,6*unit,navy);
+                    Dot(a,6*unit,navy);Dot(b,6*unit,navy);
+                }
+            }
+            Panel(p,new Vector2(108,106)*unit,24*unit,navy);
+            Panel(p,new Vector2(102,100)*unit,21*unit,highlight?Color.white:Paint(0x74DCCC));
+            Panel(p,new Vector2(95,93)*unit,18*unit,teal);
+            Panel(At(0,-1),new Vector2(90,87)*unit,16*unit,cream);
+            return;
+        }
+        float scale=Mathf.Min(r.width,r.height)/80;
+        float d=(38+16*(specimen%3))*scale;
+        int family=specimen/3;
+        Color face=Paint(family==0?0x38B6FF:family==1?0xFF7367:0xFFC331);
+        Color rim=Paint(family==0?0x174B85:family==1?0xA63146:0x974918);
+        Color shade=Paint(family==0?0x187BCF:family==1?0xE74846:0xEE861C);
+        Color shine=Color.Lerp(face,Color.white,.66f);
+        void Form(Vector2 center,float width,Color bottom,Color top)
+        {
+            // 圆角三角形使用三个圆弧，十字槽随三角形重心下移。
+            int n=vh.currentVertCount;
+            Vertex(center,Color.Lerp(bottom,top,.5f));
+            void Point(float x,float y)=>Vertex(center+new Vector2(x,y)*width,Color.Lerp(bottom,top,y+.5f));
+            if(family==2)
+            {
+                for(int i=0;i<3;i++)
+                {
+                    float x=i==0?0:i==1?-.41f:.41f;
+                    float y=i==0?.398f:-.38f;
+                    float start=i==0?28:i==1?152:270;
+                    float span=i==0?124:118;
+                    for(int j=0;j<=9;j++)
+                    {
+                        float a=(start+span*j/9)*Mathf.Deg2Rad;
+                        Point(x+.08f*Mathf.Cos(a),y+.08f*Mathf.Sin(a));
+                    }
+                }
+            }
             else
             {
-                int n=vh.currentVertCount;
-                Vertex(p+Vector2.up*diameter*.47f,c);
-                Vertex(p+new Vector2(.49f,-.47f)*diameter,c);
-                Vertex(p+new Vector2(-.49f,-.47f)*diameter,c);
-                vh.AddTriangle(n,n+1,n+2);
+                float arc=family==0?.5f:.14f;
+                float corner=family==0?0:.46f-arc;
+                for(int i=0;i<4;i++)
+                for(int j=0;j<=10;j++)
+                {
+                    float a=(i+j*.1f)*Mathf.PI*.5f;
+                    Point((i==0 || i==3?corner:-corner)+arc*Mathf.Cos(a),
+                        (i<2?corner:-corner)+arc*Mathf.Sin(a));
+                }
             }
+            int count=vh.currentVertCount-n-1;
+            for(int j=0;j<count;j++)vh.AddTriangle(n,n+1+(j+1)%count,n+1+j);
         }
-        bool socket=kind==Kind.Socket;
-        Form(d+5*scale,socket?accent:edge);
-        if(socket){Form(d,edge);return;}
-        Form(d,color);Form(d-8*scale,accent);
-        Line(p-Vector2.right*.21f*d,p+Vector2.right*.21f*d,5*scale,edge);
-        Line(p-Vector2.up*.21f*d,p+Vector2.up*.21f*d,5*scale,edge);
+        var upStep=Vector2.up*scale;
+        if(kind==Kind.Socket)
+        {
+            Form(p,d+13*scale,rim,rim);
+            Form(p,d+10*scale,shade,face);
+            Form(p,d,Paint(0x14354A),Paint(0x092032));
+            Form(p-upStep*2,d-8*scale,Paint(0x31566D),Paint(0x0B263A));
+            return;
+        }
+        Form(p-3*upStep,d+4*scale,rim,rim);
+        Form(p-2*upStep,d,shade,rim);
+        Form(p+2*upStep,d+4*scale,rim,rim);
+        Form(p+2*upStep,d,shade,shine);
+        Form(p+upStep,d-6*scale,shade,face);
+        Form(p+upStep,d-10*scale,face,Color.Lerp(face,Color.white,.25f));
+        var slot=p+upStep-Vector2.up*(family==2?.137f*d:0);
+        float arm=d*(family==2?.36f:.48f);
+        float groove=arm*.32f;
+        void Cross(Vector2 center,Color c)
+        {
+            Panel(center,new Vector2(arm,groove),groove*.28f,c);
+            Panel(center,new Vector2(groove,arm),groove*.28f,c);
+        }
+        Cross(slot-1.6f*upStep,shine);
+        Cross(slot,Color.Lerp(rim,navy,.45f));
+        var glint=p+new Vector2(family==2?-.045f:-.22f,family==2?.208f:.29f)*d+upStep;
+        Dot(glint,.091f*d,Color.white);
+        Dot(glint+new Vector2(.098f,.053f)*d,.049f*d,Color.white);
     }
 }

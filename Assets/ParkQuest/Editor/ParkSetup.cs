@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 using System.Linq;
 using System.Collections.Generic;
 
-// Assets/Music/TTS is outside Resources. Bake the matching clips into the player
+// Assets/Music is outside Resources. Bake the matching clips into the player
 // without touching the saved scene or requiring manual Inspector assignments.
 sealed class ParkThoughtAudioBuild : UnityEditor.Build.IProcessSceneWithReport
 {
@@ -14,7 +14,7 @@ sealed class ParkThoughtAudioBuild : UnityEditor.Build.IProcessSceneWithReport
     {
         if(report==null)return;
         foreach(var root in scene.GetRootGameObjects())
-            foreach(var quest in root.GetComponentsInChildren<ParkQuest>(true))quest.CollectThoughtAudio();
+            foreach(var quest in root.GetComponentsInChildren<ParkQuest>(true))quest.CollectParkAudio();
     }
 }
 

@@ -82,8 +82,30 @@ public sealed class ParkCanvas : MonoBehaviour
         var t=this[id].rect;
         return t.rect.Contains(t.InverseTransformPoint(FromStage(point)));
     }
+    // 让 Main 现有布局和编辑器「修理」预览使用同一套绘制，保留各格的 RectTransform。
+    bool repairStyled;
+    void StyleRepair()
+    {
+        var tray=this["tray"].rect;
+        if(!tray.TryGetComponent<ParkShape>(out var backing))backing=tray.gameObject.AddComponent<ParkShape>();
+        backing.raycastTarget=false;
+        backing.kind=ParkShape.Kind.ToolTray;
+        backing.SetVerticesDirty();
+        for(int i=0;i<16;i++)
+        {
+            var cell=this["cell"+i].shape;
+            cell.kind=ParkShape.Kind.ToolCell;
+            cell.SetVerticesDirty();
+        }
+        var dock=this["hole"].shape;
+        dock.kind=ParkShape.Kind.SocketBase;
+        dock.SetVerticesDirty();
+        repairStyled=true;
+    }
+
     public void Screen(string state,bool intro=false)
     {
+        if(state=="fix" && (!repairStyled || !Application.isPlaying))StyleRepair();
         bool task=state=="hunt" || state=="fix" || state=="map";
         Show("talk",state=="talk");Show("title",intro);
         Show("hud",state=="walk");Show("mic",state=="walk" || state=="talk");

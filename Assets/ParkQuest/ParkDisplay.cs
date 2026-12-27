@@ -9,7 +9,6 @@ public sealed partial class ParkQuest
     ParkCanvas UI=>interfaceView;
     readonly List<RectTransform> swarm=new();
     readonly string[] cells=new string[16],parts=new string[16];
-    readonly Color[] cellColors=new Color[16];
     static readonly Color yellow=new Color32(255,205,88,255),red=new Color32(215,76,71,255),
         green=new Color32(8,127,112,255);
     Color timerNormal;
@@ -32,7 +31,6 @@ public sealed partial class ParkQuest
         for(int i=0;i<16;i++)
         {
             cells[i]="cell"+i;parts[i]="part"+i;
-            cellColors[i]=UI[cells[i]].shape.color;
         }
         timerNormal=UI["timer"].text.color;
         speakerWidth=UI["speaker"].rect.rect.width;
@@ -89,7 +87,12 @@ public sealed partial class ParkQuest
         posePanel.gameObject.SetActive(true);
         posePanel.Render(mode==Mode.Walk && !MenuOpen,poseActive,poseConfirmed,poseMotion,poseFrame,poseSettings.confidence);
         bool note=!calibrating && Time.time<toastUntil && !string.IsNullOrEmpty(toast);
-        UI.Show("tip",note && mode==Mode.Talk);UI.Show("hint",note && mode==Mode.Fix);
+        UI.Show("tip",note && mode==Mode.Talk);
+        // 反馈占用原说明栏，不遮挡最后一排待选螺丝。
+        bool repairHint=note && mode==Mode.Fix;
+        UI.Show("hint",repairHint);
+        UI.Show("guide",!repairHint);
+        if(repairHint)UI["hint"].rect.position=UI["guide"].rect.position;
         UI.Show("notice",note && mode!=Mode.Talk && mode!=Mode.Fix);
         if(mode==Mode.Reveal)
         {
@@ -198,7 +201,7 @@ public sealed partial class ParkQuest
     {
         bool hunt=mode==Mode.Hunt,map=mode==Mode.Map;
         UI.Label("taskName",hunt?"草地捉蟋蟀":map?"我们在哪儿":"修理探测仪");
-        UI.Label("guide",hunt?"握住蟋蟀，移到口袋后松开":map?"在你现在的位置握拳或点击":$"找大小和形状都相同的螺丝    {score} / {required}");
+        UI.Label("guide",hunt?"握住蟋蟀，移到口袋后松开":map?"在你现在的位置握拳或点击":$"找形状和大小一样的螺丝，放进下方的孔    {score} / {required}");
         UI.Show("timer",!map);
         if(map)
         {
@@ -248,9 +251,10 @@ public sealed partial class ParkQuest
         {
             for(int i=0;i<16;i++)
             {
-                UI[cells[i]].shape.color=held==i?green:cellColors[i];
+                UI[cells[i]].shape.SetToolState(held<0 && UI.Contains(cells[i],pointer),held==i);
                 UI.Show(parts[i],held!=i);UI[parts[i]].shape.SetSpecimen(tray[i]);
             }
+            UI["hole"].shape.SetToolState(held>=0 && OverSocket(pointer));
             UI["socket"].shape.SetSpecimen(target);
             UI.Show("screwDrag",held>=0);
             if(held>=0){UI.Move("screwDrag",pointer);UI["screwDrag"].shape.SetSpecimen(tray[held]);}

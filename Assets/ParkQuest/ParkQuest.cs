@@ -127,6 +127,16 @@ public sealed partial class ParkQuest : MonoBehaviour
     readonly ParkHands hands=new();
     AudioSource voice,fx;
     AudioClip ping,ding;
+    [SerializeField,HideInInspector] AudioClip grabPop,placePop;
+    AudioSource gripSource;
+
+    void PlayGrab()
+    {
+        if(!grabPop)return;
+        // 这条泡泡音前约 99 ms 是静音，保留起音余量。单独播放，不打断放置音或旁白。
+        gripSource.timeSamples=Mathf.Min(grabPop.samples-1,Mathf.RoundToInt(grabPop.frequency*.08f));
+        gripSource.Play();
+    }
     Coroutine speaking;
     static readonly string[] compass={"前方","右前方","右方","右后方","后方","左后方","左方","左前方"};
     string Clock => $"{(int)elapsed/60:00}:{(int)elapsed%60:00}";
@@ -158,8 +168,13 @@ public sealed partial class ParkQuest : MonoBehaviour
         fixedAudio=new ParkVoiceCache();
         armed=voiceOnStart;
 #if UNITY_EDITOR
-        CollectThoughtAudio();
+        CollectParkAudio();
 #endif
+        gripSource=gameObject.AddComponent<AudioSource>();
+        gripSource.clip=grabPop;
+        gripSource.volume=.85f;
+        if(placePop)placePop.LoadAudioData();
+        if(grabPop)grabPop.LoadAudioData();
         Intro();
     }
 
@@ -179,8 +194,10 @@ public sealed partial class ParkQuest : MonoBehaviour
 
 #if UNITY_EDITOR
     // Called in Play Mode and on the build's scene copy. No generated manifest or Resources copy.
-    public void CollectThoughtAudio()
+    public void CollectParkAudio()
     {
+        grabPop=UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Music/universfield-bubble-pop-02-293341.mp3");
+        placePop=UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Music/freesound_community-pop-1-35897.mp3");
         const string folder="Assets/Music/TTS";
         var clips=new List<AudioClip>();
         if(UnityEditor.AssetDatabase.IsValidFolder(folder))

@@ -136,6 +136,7 @@ public sealed partial class ParkQuest
 
     void Grab(Vector2 p)
     {
+        if(held>=0)return;
         if(mode==Mode.Hunt)
         {
             for(int i=bugs.Count-1;i>=0;i--)
@@ -144,10 +145,11 @@ public sealed partial class ParkQuest
         }
         else if(mode==Mode.Fix)
         {
-            for(int i=0;i<16;i++)if(UI.Contains(cells[i],p)){held=i;break;}
+            for(int i=0;i<16;i++)if(UI.Contains(cells[i],p)){held=i;toastUntil=0;break;}
         }
         else if(mode==Mode.Map && !review && atlasRect.Contains(p))
         {
+            PlayGrab();
             answer=p;
             var delta=MapPoint(Pos)-p;
             correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
@@ -157,20 +159,34 @@ public sealed partial class ParkQuest
             if(!mapFeedbackPending)PlayMapFeedback();
             if(correct)fx.PlayOneShot(ding);
         }
+        if(held>=0)PlayGrab();
     }
+
+    bool OverSocket(Vector2 p)=>UI.Contains("hole",p) || Vector2.Distance(p,hole)<UI.Area("hole").height*.72f;
+
+    void ScorePlacement()
+    {
+        score++;
+        if(placePop)fx.PlayOneShot(placePop,.68f);
+    }
+
     void Release(Vector2 p)
     {
         int item=held;held=-1;
         if(item<0)return;
         if(mode==Mode.Hunt && UI.Contains("pocket",p))
         {
-            score++;fx.PlayOneShot(ping);
+            ScorePlacement();
             RewardCoin();
         }
-        if(mode==Mode.Fix && (UI.Contains("hole",p) || Vector2.Distance(p,hole)<UI.Area("hole").height*.72f))
+        if(mode==Mode.Fix && OverSocket(p))
         {
-            if(tray[item]!=target){Note("再看一看形状和大小。");return;}
-            score++;fx.PlayOneShot(ping);
+            if(tray[item]!=target)
+            {
+                Note(tray[item]/3==target/3?"形状对啦！再比一比大小。":"再看看螺丝和小孔的形状吧！");
+                return;
+            }
+            ScorePlacement();
             if(score>=required)
             {
                 broken=false;repaired=true;
