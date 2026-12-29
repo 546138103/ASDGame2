@@ -368,6 +368,7 @@ public sealed partial class ParkQuest
             else if(!InFirstPerson)player.rotation=Quaternion.RotateTowards(player.rotation,heading,idleTurnSpeed*dt);
         }
 
+        if(equipped && (entrance.Clamp(p)-p).sqrMagnitude>0.000001f)study?.Outside();
         CheckSignalExit();
         for(int i=1;i<3;i++)
         {
@@ -391,7 +392,7 @@ public sealed partial class ParkQuest
 
     void LateUpdate()
     {
-        if(party==null || MenuOpen)return;
+        if(party==null || MenuOpen || registering)return;
         bool finale=mode==Mode.Reveal || mode==Mode.Win;
         if(poseCamera!=null && mode!=Mode.Walk && !CanWalkAway)StopPoseCapture(false);
         if(!finale)SetEyeView(poseActive || firstPerson);
@@ -437,7 +438,7 @@ public sealed partial class ParkQuest
 
     void AfterCameraUpdate(CinemachineBrain brain)
     {
-        if(party==null || brain.OutputCamera!=view)return;
+        if(party==null || registering || brain.OutputCamera!=view)return;
         if(equipped || MenuOpen || mode!=Mode.Walk || listening || Calibrating)entrance?.Hide();
         else entrance?.Draw(Pos,view.transform,InFirstPerson);
         if(MenuOpen || InFirstPerson)return;

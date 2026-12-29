@@ -185,6 +185,7 @@ public sealed partial class ParkQuest
                 {
                     Speak("end");
                     mode=Mode.Win;
+                    study?.Finish(true,coins,elapsed);
                 }
                 break;
         }

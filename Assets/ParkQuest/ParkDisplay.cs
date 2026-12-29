@@ -80,7 +80,8 @@ public sealed partial class ParkQuest
     // Refresh before the normal Canvas rebuild, after movement and UI events.
     void Display()
     {
-        if(!this || !isActiveAndEnabled || !interfaceView || who==null)return;
+        if(!this || registering || !isActiveAndEnabled || !interfaceView || who==null)return;
+        if(study?.Failed==true && recordingAlert)recordingAlert.SetActive(true);
         bool calibrating=mode==Mode.Walk && Calibrating;
         UI.Screen(mode switch{ Mode.Talk=>"talk", Mode.Walk=>calibrating?"":"walk", Mode.Hunt=>"hunt", Mode.Map=>"map",
             Mode.Fix=>"fix",Mode.Win=>"win",_=>"" },mode==Mode.Talk && !started);

@@ -51,18 +51,20 @@ public sealed partial class ParkQuest
     bool repairPractice;
     void BeginRepairPractice()
     {
-        Begin(Mode.Fix);
-        repairPractice=true;
+        StartTask(Mode.Fix,false,true);
     }
 
-    void Begin(Mode game,bool narrated=false)
+    void Begin(Mode game,bool narrated=false)=>StartTask(game,narrated,false);
+
+    void StartTask(Mode game,bool narrated,bool practice)
     {
         if(game==Mode.Map && InsideSignal)return;
         ClearThought();
         StopVoice();
         StopMapAudio();
         mode=game;
-        repairPractice=false;
+        repairPractice=practice;
+        study?.StartRound(game==Mode.Hunt?"蟋蟀":game==Mode.Fix?"螺丝":"地图",practice,coins);
         mapFeedbackPending=false;
         bugs.Clear();score=0;held=-1;lastGrip=handDrag=review=false;
         toastUntil=0;
@@ -76,6 +78,7 @@ public sealed partial class ParkQuest
     void SwitchHands()
     {
         useCamera=!useCamera;
+        study?.Event("切换输入",useCamera?"摄像头":"鼠标");
         held=-1;handDrag=lastGrip=false;
         if(useCamera)hands.Open(cameraIndex,webcam);else hands.Dispose();
     }
@@ -124,26 +127,26 @@ public sealed partial class ParkQuest
         if(useCamera)hands.Poll();
         bool mouse=Input.GetMouseButton(0);
         bool hand=hands.visible && !mouse && (held<0 || handDrag);
-        if(handDrag && !hands.visible){held=-1;handDrag=false;lastGrip=false;}
+        if(handDrag && !hands.visible){study?.LostGrip();held=-1;handDrag=false;lastGrip=false;}
         pointer=hand?new Vector2(Mathf.Clamp01(hands.cursor.x)*UI.stage.rect.width,Mathf.Clamp01(hands.cursor.y)*UI.stage.rect.height):Mouse;
         bool grip=hand?hands.closed:mouse;
         if(Time.time<ready){lastGrip=grip;return;}
         if(mode!=Mode.Map)
         {
             timeLeft-=Time.deltaTime;
-            if(timeLeft<=0){LeaveTask();return;}
+            if(timeLeft<=0){study?.EndRound("到时",coins);LeaveTask();return;}
             if(mode==Mode.Hunt)
             {
                 bugs.RemoveAll(b=>Time.time-b.born>=lifetime);
                 if(Time.time>=spawn){spawn=Time.time+1;Hatch();}
             }
         }
-        if(!lastGrip && grip){Grab(pointer);handDrag=hand && held>=0;}
+        if(!lastGrip && grip){Grab(pointer,hand);handDrag=hand && held>=0;}
         if(lastGrip && !grip && held>=0){Release(pointer);handDrag=false;}
         lastGrip=grip;
     }
 
-    void Grab(Vector2 p)
+    void Grab(Vector2 p,bool hand=false)
     {
         if(held>=0)return;
         if(mode==Mode.Hunt)
@@ -161,13 +164,17 @@ public sealed partial class ParkQuest
             PlayGrab();
             answer=p;
             var delta=MapPoint(Pos)-p;
-            correct=Vector2.Scale(delta,new Vector2(54/atlasRect.width,46/atlasRect.height)).magnitude<=mapTolerance;
+            var offset=Vector2.Scale(delta,new Vector2(54/atlasRect.width,-46/atlasRect.height));
+            correct=offset.magnitude<=mapTolerance;
+            study?.Map(Pos-offset,Pos,offset.magnitude,correct);
+            study?.EndRound(correct?"正确":"错误",coins);
             review=true;
             answerTime=Time.unscaledTime+Mathf.Max(mapReviewSeconds,1f);
             mapFeedbackPending=taskNarration!=null || voice.isPlaying;
             if(!mapFeedbackPending)PlayMapFeedback();
             if(correct)fx.PlayOneShot(ding);
         }
+        if(mode==Mode.Hunt || mode==Mode.Fix)study?.Grip(held>=0,hand);
         if(held>=0)PlayGrab();
     }
 
@@ -187,17 +194,22 @@ public sealed partial class ParkQuest
         {
             ScorePlacement();
             RewardCoin();
+            study?.Deposit(coins);
+            return;
         }
         if(mode==Mode.Fix && OverSocket(p))
         {
             if(tray[item]!=target)
             {
+                study?.Miss(true);
                 Note(tray[item]/3==target/3?"形状对啦！再比一比大小。":"再看看螺丝和小孔的形状吧！");
                 return;
             }
             ScorePlacement();
+            study?.Deposit(coins);
             if(score>=required)
             {
+                study?.EndRound("成功",coins);
                 if(repairPractice)
                 {
                     Say("小乐","螺丝都装好啦！还想再练一次吗？","再来一次",BeginRepairPractice,"回公园",Walk);
@@ -207,10 +219,13 @@ public sealed partial class ParkQuest
                 Say("小乐","探测仪修好啦！走近石头，等指示灯一直亮着再搬。","去看看",Walk,null,null,"fixed");
             }
             else FillTray();
+            return;
         }
+        study?.Miss(false);
     }
     void LeaveTask()
     {
+        study?.EndRound("提前退出",coins);
         if(mode==Mode.Hunt)
         {
             lastCatch=score;

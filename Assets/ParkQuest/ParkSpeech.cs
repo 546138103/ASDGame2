@@ -43,6 +43,8 @@ public sealed partial class ParkQuest
         {
             // 角色由 Unity 锁定，偏题不扣分、不退出。只有语音就绪才结算这一轮。
             if(r.isComfort)rounds++;
+            study?.ComfortResult(r.isComfort);
+            if(rounds==ComfortGoal)study?.EndRound("成功",coins);
             call?.Log.Write("Unity 陪伴进度",$"{rounds}/{ComfortGoal}");
             if(rounds>=ComfortGoal)QueueAction(AfterReply.Walk);
             return;
@@ -88,6 +90,7 @@ public sealed partial class ParkQuest
     {
         if(equipped || coins<price)return;
         coins-=price;equipped=true;sinceGear=0;nextMap=mapEvery;
+        study?.Bought(coins);
         ShowGearNotice();
     }
 

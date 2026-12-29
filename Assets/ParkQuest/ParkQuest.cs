@@ -166,7 +166,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         PrepareArt();
         InitializeSpeaker();
         fixedAudio=new ParkVoiceCache();
-        armed=voiceOnStart;
+        armed=false;
 #if UNITY_EDITOR
         CollectParkAudio();
 #endif
@@ -175,7 +175,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         gripSource.volume=.85f;
         if(placePop)placePop.LoadAudioData();
         if(grabPop)grabPop.LoadAudioData();
-        Intro();
+        if(enabled)ShowRegistration();
     }
 
     const string IntroThought="老师把宝藏藏在公园里啦！和小乐、小美组成寻宝小队去寻宝吧！";
@@ -296,6 +296,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Say(string name,string line,string a,Action first,string b=null,Action second=null,string clip=null,string c=null,Action third=null)
     {
+        study?.EndRound("中断",coins);
         ClearThought();
         introShowing=false;
         inComfort=false;
@@ -314,6 +315,7 @@ public sealed partial class ParkQuest : MonoBehaviour
     void Walk()=>ReturnToPark(false);
     void ReturnToPark(bool continueMapAudio)
     {
+        study?.EndRound("中断",coins);
         bool finishedTask=InComfort || mode==Mode.Map;
         if(mode==Mode.Map)
         {
@@ -442,6 +444,7 @@ public sealed partial class ParkQuest : MonoBehaviour
         rounds=0;
         Say("小美","怎么一直找不到路呀？我好着急……","开启语音 V",ToggleMic);
         inComfort=true;
+        study?.StartRound("安慰",debug,coins);
     }
 
     // Gameplay cues use the current camera heading. The map and its recorded
@@ -506,6 +509,7 @@ public sealed partial class ParkQuest : MonoBehaviour
 
     void Update()
     {
+        if(registering){RegistrationKeys();return;}
         if(HandleCheatMenu())
         {
             StopVoice();
@@ -629,8 +633,10 @@ public sealed partial class ParkQuest : MonoBehaviour
         clip.SetData(samples,0);return clip;
     }
 
+    void OnApplicationQuit()=>study?.Finish(mode==Mode.Win,coins,elapsed);
     void OnDestroy()
     {
+        study?.Finish(mode==Mode.Win,coins,elapsed);
         StopMapAudio();
         entrance?.Dispose();
         hands.Dispose();

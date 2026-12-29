@@ -254,6 +254,7 @@ public sealed partial class ParkQuest
         ClearThought();
         if(InComfort)
         {
+            study?.Utterance();
             call.Comfort=new ParkShopDialogue.ComfortTurn(rounds,ComfortGoal,call.Caption);
             call.Log.Write("→ 小美陪伴",$"进度 {rounds}/{ComfortGoal}");
             return call.Comfort.Request(dialogueModel,call.History,text);
@@ -263,7 +264,7 @@ public sealed partial class ParkQuest
             coins,price,missing=equipped?0:Mathf.Max(0,price-coins),equipped,
             pendingPurchase=confirmingPurchase,lastCatch,broken,insideSignal=InsideSignal,atStone=AtStone,askedLe,askedMei
         };
-        call.Log.Write("→ 方舟",JObject.FromObject(state).ToString(Newtonsoft.Json.Formatting.None));
+        call.Log.Write("→ 方舟",$"{VoiceContext()} 金币={coins} 缺少={state.missing} 装备={equipped} 故障={broken} 石头旁={AtStone}");
         return ParkShopDialogue.Request(dialogueModel,state,call.History,text);
     }
 
@@ -348,6 +349,7 @@ public sealed partial class ParkQuest
             // 不重试有计费的请求。网络故障保留键盘交互，可按 V 再启用。
             string stage=call?.Stage??"启动";
             string detail=e is System.IO.InvalidDataException || (call==null && e is InvalidOperationException)?e.Message:e.GetType().Name;
+            study?.Event("语音异常",stage+" "+e.GetType().Name);
             Debug.LogWarning($"[豆包] {stage} {detail}");
             armed=false;
             StopVoice();
@@ -594,7 +596,7 @@ internal sealed class ParkVoiceSession : IDisposable
             var result=chat.GetAwaiter().GetResult();
             Log.LogRawJson("← 方舟",result);
             pending=DoubaoSpeech.ReadReply(result);
-            Log.Decision((string)result["choices"][0]["message"]["content"]);
+            Log.Decision(pending);
             // 先锁定小美并过滤本轮无关动作，再选音色、合成和判断小游戏。
             if(Comfort!=null)
             {

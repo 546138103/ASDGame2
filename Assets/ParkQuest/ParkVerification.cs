@@ -14,6 +14,7 @@ public sealed partial class ParkQuest
         void Check(bool ok,string item){if(!ok)throw new InvalidOperationException("[Park] "+item);}
         void Yes()=>choices[0]();
         armed=useCamera=readAloud=false;
+        if(registering){voiceOnStart=false;StartAdventure();}
         Check(!!hopper && !!atlas && !!chest && !!stone,"art");
         Check(party.All(a=>a.height>.5f),"rig");
         Debug.Log("[Park] heights "+string.Join(", ",party.Select(a=>a.height))+" chest="+chest.GetComponentInChildren<MeshRenderer>(true).bounds);
@@ -148,11 +149,13 @@ public sealed partial class ParkQuest
     void VerifyComfortTurns()
     {
         activeRole=Role.Mei;
+        study?.Utterance();
         ApplyReply(Example(Role.Mei,"endConversation"));
         WalkAway();
         if(!Crying || rounds!=0 || Allowed(Example(Role.Le)))throw new InvalidOperationException("comfort lock");
         for(int i=1;i<=ComfortGoal;i++)
         {
+            study?.Utterance();
             ApplyReply(Example(Role.Mei,"isComfort"));
             if(rounds!=i || (i<ComfortGoal)!=(afterReply==AfterReply.None))throw new InvalidOperationException("comfort count");
         }
@@ -430,6 +433,7 @@ public sealed partial class ParkQuest
         Reject(o=>o["invented"]=true);
         Check(ParkReply.Schema()["required"].Count()==11,"uniform schema");
         Check(((JObject)ParkReply.Schema()["properties"]).Properties().All(p=>!string.IsNullOrWhiteSpace((string)p.Value["description"])),"schema descriptions");
+        if(registering){voiceOnStart=readAloud=false;StartAdventure();}
         armed=introShowing=useCamera=readAloud=false;
         StopVoice();Walk();player.position=World(start);
         InitializeSpeaker();SyncWalkRole();

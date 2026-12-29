@@ -41,6 +41,7 @@ public sealed partial class ParkQuest
     {
         if(!MenuOpen || !enableCheatMenu)return;
         coins++;
+        study?.DebugUse("加币，余额="+coins);
         cheatMenu.balance.text=coins.ToString();
         if(mode==Mode.Talk)refreshCoinDialog?.Invoke();
     }

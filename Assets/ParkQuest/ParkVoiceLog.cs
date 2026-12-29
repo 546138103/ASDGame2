@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEditor;
 #endif
 
-// Session-only, editor-only debugging. All calls run on the Unity main thread.
+// 打包版只写可读摘要；编辑器的原始 JSON 开关不进入 Player。
 // Never print websocket headers, microphone samples or audio deltas.
 public sealed class ParkVoiceLog
 {
@@ -26,27 +26,24 @@ public sealed class ParkVoiceLog
     [MenuItem(Menu,true)]
     static bool Check(){UnityEditor.Menu.SetChecked(Menu,Enabled);return true;}
 #else
-    internal static bool Enabled=>false;
+    internal static bool Enabled=>true;
 #endif
 
+    internal static event Action<string> Record;
     static int sequence;
     readonly int session=++sequence;
     int turn;
-    [System.Diagnostics.Conditional("UNITY_EDITOR")]
     public void Write(string stage,string detail)
     {
-        if(!Enabled)return;
-        Debug.LogFormat(LogType.Log,LogOption.NoStacktrace,null,"[豆包][连接{0} 句{1} {2:F2}s] {3}  {4}",
-            session,turn,Time.realtimeSinceStartup,stage,detail);
+        if(!Enabled && Record==null)return;
+        string line=$"[豆包][连接{session} 句{turn} {Time.realtimeSinceStartup:F2}s] {stage}  {detail}";
+        Record?.Invoke(line);
+        if(Enabled)Debug.LogFormat(LogType.Log,LogOption.NoStacktrace,null,"{0}",line);
     }
 
-    [System.Diagnostics.Conditional("UNITY_EDITOR")]
-    public void Decision(string content)
+    public void Decision(ParkReply r)
     {
-#if UNITY_EDITOR
-        if(ShowRawJson)LogRawJson("← 解析后的角色和判断字段",JObject.Parse(content));
-        else Write("← 结构化判断",content);
-#endif
+        Write("← 结构化判断",$"{r.speaker}：{r.reply}  购装备={r.wantBuyEquipment} 确认购买={r.confirmPurchase} 钱不足={r.expressMoneyShortage} 捉蟋蟀={r.wantCatchCricket} 地图={r.wantOpenMap} 修理={r.wantRepair} 安慰={r.isComfort} 搬石头={r.wantMoveStone} 告别={r.endConversation}");
     }
 
     public void Begin()=>turn++;
