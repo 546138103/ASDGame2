@@ -101,6 +101,7 @@ sealed class ParkPoseCamera : IDisposable
             if(ready)
             {
                 ready=false;
+                camera.ReportPose(hasPoints,incoming);
                 lastReply=sent;
                 if(now-sent<=settings.timeout)
                 {
