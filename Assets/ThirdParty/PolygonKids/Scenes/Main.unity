@@ -76245,6 +76245,8 @@ MonoBehaviour:
   "\u5DE6\u540E\u65B9": {fileID: 0}
   "\u5DE6\u65B9": {fileID: 0}
   "\u5DE6\u524D\u65B9": {fileID: 0}
+  grabPop: {fileID: 0}
+  placePop: {fileID: 0}
   thoughtSeconds: 3.5
   thoughtClips: []
   voiceOnStart: 1
